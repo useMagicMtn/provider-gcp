@@ -1,0 +1,6 @@
+/target/
+/dist/
+/.cargo/config.toml
+.DS_Store
+.env
+.env.*

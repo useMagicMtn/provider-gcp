@@ -1,0 +1,281 @@
+use super::*;
+use axum::{
+    Json, Router,
+    http::{HeaderMap, StatusCode},
+    routing::post,
+};
+use google_cloud_auth::credentials::{CredentialsProvider, EntityTag};
+use magicmtn_sdk::inference::ModelConfiguration;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+#[derive(Debug)]
+struct RotatingCredentials(Arc<AtomicUsize>);
+
+impl CredentialsProvider for RotatingCredentials {
+    async fn headers(
+        &self,
+        _: http::Extensions,
+    ) -> std::result::Result<
+        CacheableResource<HeaderMap>,
+        google_cloud_auth::errors::CredentialsError,
+    > {
+        let count = self.0.fetch_add(1, Ordering::SeqCst) + 1;
+        let mut data = HeaderMap::new();
+        data.insert(
+            "authorization",
+            format!("Bearer test-token-{count}").parse().unwrap(),
+        );
+        data.insert("x-goog-user-project", "quota-project".parse().unwrap());
+        Ok(CacheableResource::New {
+            entity_tag: EntityTag::new(),
+            data,
+        })
+    }
+    async fn universe_domain(&self) -> Option<String> {
+        None
+    }
+}
+
+fn request() -> InferenceRequest {
+    InferenceRequest {
+        model: ModelConfiguration {
+            model: "google/test-model".into(),
+            provider: Some("google".into()),
+            version: None,
+            parameters: json!({"temperature":0,"max_tokens":128}),
+        },
+        task: "chat".into(),
+        input: json!({"messages":[{"role":"user","content":"Hello"}]}),
+    }
+}
+
+fn response() -> Value {
+    json!({"model":"test-model-resolved","choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"Hello"}}],"usage":{"prompt_tokens":4,"completion_tokens":2,"total_tokens":6}})
+}
+
+async fn mock(
+    app: Router,
+) -> (
+    GoogleProvider,
+    Arc<AtomicUsize>,
+    tokio::task::JoinHandle<()>,
+) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = Url::parse(&format!(
+        "http://{}/v1/projects/test/locations/global/endpoints/openapi/chat/completions",
+        listener.local_addr().unwrap()
+    ))
+    .unwrap();
+    let count = Arc::new(AtomicUsize::new(0));
+    let runtime = Runtime::new(endpoint, RotatingCredentials(count.clone()).into()).unwrap();
+    let provider = GoogleProvider {
+        runtime: Arc::new(OnceCell::new_with(Some(runtime))),
+    };
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (provider, count, server)
+}
+
+const PATH: &str = "/v1/projects/test/locations/global/endpoints/openapi/chat/completions";
+
+#[tokio::test]
+async fn chat_refreshes_credentials_and_preserves_tools_usage_and_google_metadata() {
+    let received = Arc::new(AtomicUsize::new(0));
+    let requests = received.clone();
+    let app = Router::new().route(PATH, post(move |headers: HeaderMap, Json(body): Json<Value>| {
+        let count = requests.fetch_add(1, Ordering::SeqCst) + 1;
+        async move {
+            assert_eq!(headers["authorization"], format!("Bearer test-token-{count}"));
+            assert_eq!(headers["x-goog-user-project"], "quota-project");
+            assert_eq!(body["model"], "google/test-model");
+            assert_eq!(body["stream"], false);
+            assert_eq!(body["n"], 1);
+            assert_eq!(body["max_tokens"], 128);
+            let call = &body["messages"][1]["tool_calls"][0];
+            assert!(call["function"]["arguments"].is_string());
+            assert_eq!(call["id"], body["messages"][2]["tool_call_id"]);
+            assert!(call["function"].get("index").is_none());
+            assert_eq!(call["extra_content"]["google"]["thought_signature"], "opaque-signature");
+            assert_eq!(body["tools"][0]["function"]["name"], "pwd");
+            let mut result = response();
+            result["choices"][0] = json!({"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{"id":"native-id","type":"function","function":{"name":"pwd","arguments":"{}"},"extra_content":{"google":{"thought_signature":"next-signature"}}}]}});
+            Json(result)
+        }
+    }));
+    let (provider, auth_count, server) = mock(app).await;
+    let mut req = request();
+    req.input = json!({"messages":[{"role":"user","content":"pwd"},{"role":"assistant","content":null,"tool_calls":[{"function":{"name":"pwd","arguments":{},"index":0},"extra_content":{"google":{"thought_signature":"opaque-signature"}}}]},{"role":"tool","tool_name":"pwd","content":"/tmp"}],"tools":[{"type":"function","function":{"name":"pwd","parameters":{"type":"object","properties":{}}}}]});
+    for _ in 0..2 {
+        let result = provider.infer(&req).await.unwrap();
+        assert_eq!(result.model, "test-model-resolved");
+        assert_eq!(result.output["usage"]["total_tokens"], 6);
+        assert_eq!(result.output["finish_reason"], "tool_calls");
+        assert_eq!(result.output["message"]["tool_calls"][0]["id"], "native-id");
+        assert_eq!(
+            result.output["message"]["tool_calls"][0]["extra_content"]["google"]["thought_signature"],
+            "next-signature"
+        );
+    }
+    assert_eq!(auth_count.load(Ordering::SeqCst), 2);
+    assert_eq!(received.load(Ordering::SeqCst), 2);
+    server.abort();
+}
+
+#[tokio::test]
+async fn http_errors_are_not_replayed_or_echoed() {
+    for status in [
+        StatusCode::UNAUTHORIZED,
+        StatusCode::TOO_MANY_REQUESTS,
+        StatusCode::SERVICE_UNAVAILABLE,
+        StatusCode::TEMPORARY_REDIRECT,
+    ] {
+        let app = Router::new().route(
+            PATH,
+            post(move || async move {
+                (
+                    status,
+                    [("location", "https://example.com/")],
+                    "sensitive upstream response",
+                )
+            }),
+        );
+        let (provider, auth_count, server) = mock(app).await;
+        let err = provider.infer(&request()).await.unwrap_err().to_string();
+        assert!(err.contains(&status.as_u16().to_string()));
+        assert!(!err.contains("sensitive"));
+        assert_eq!(auth_count.load(Ordering::SeqCst), 1);
+        server.abort();
+    }
+}
+
+#[test]
+fn global_regional_routing_and_path_injection() {
+    for location in ["global", "us-central1"] {
+        let url = GoogleConfig {
+            project: "test-project".into(),
+            location: location.into(),
+        }
+        .endpoint()
+        .unwrap();
+        assert_eq!(
+            url.host_str().unwrap(),
+            if location == "global" {
+                "aiplatform.googleapis.com"
+            } else {
+                "us-central1-aiplatform.googleapis.com"
+            }
+        );
+        assert_eq!(
+            url.path(),
+            format!(
+                "/v1/projects/test-project/locations/{location}/endpoints/openapi/chat/completions"
+            )
+        );
+    }
+    for invalid in [
+        "",
+        "../escape",
+        "a/b",
+        "evil.example",
+        "a?b",
+        "a%2fb",
+        "a b",
+        "-bad",
+        "bad-",
+    ] {
+        assert!(
+            GoogleConfig {
+                project: invalid.into(),
+                location: "global".into()
+            }
+            .endpoint()
+            .is_err()
+        );
+        assert!(
+            GoogleConfig {
+                project: "test".into(),
+                location: invalid.into()
+            }
+            .endpoint()
+            .is_err()
+        );
+    }
+}
+
+#[tokio::test]
+async fn rejects_invalid_requests_before_authentication() {
+    let provider = GoogleProvider::from_env();
+    for key in [
+        "stream",
+        "model",
+        "messages",
+        "tools",
+        "n",
+        "api_key",
+        "base_url",
+        "extra_body",
+        "parallel_tool_calls",
+        "unknown",
+    ] {
+        let mut req = request();
+        req.model.parameters = json!({key:true});
+        let error = provider.infer(&req).await.unwrap_err().to_string();
+        assert!(
+            error.contains("unsupported Google inference parameter"),
+            "{error}"
+        );
+    }
+    let mut invalid = Vec::new();
+    let mut req = request();
+    req.task = "embedding".into();
+    invalid.push(req);
+    let mut req = request();
+    req.model.provider = Some("aws".into());
+    invalid.push(req);
+    let mut req = request();
+    req.model.version = Some("v1".into());
+    invalid.push(req);
+    let mut req = request();
+    req.model.model = "no-publisher".into();
+    invalid.push(req);
+    let mut req = request();
+    req.model.parameters = json!({"max_tokens":1,"max_completion_tokens":1});
+    invalid.push(req);
+    let mut req = request();
+    req.input = json!({"messages":[]});
+    invalid.push(req);
+    let mut req = request();
+    req.input["messages"][0]["content"] = json!([{"type":"image_url"}]);
+    invalid.push(req);
+    let mut req = request();
+    req.input["messages"][0]["role"] = json!("invalid");
+    invalid.push(req);
+    let mut req = request();
+    req.input["tools"] = json!([{"type":"web_search"}]);
+    invalid.push(req);
+    for req in invalid {
+        assert!(chat_body(&req).is_err());
+    }
+    assert!(provider.runtime.get().is_none());
+}
+
+#[test]
+fn response_validation_and_text_normalization() {
+    assert_eq!(
+        chat_response(response()).unwrap().output["message"]["content"],
+        "Hello"
+    );
+    for bad in [
+        json!({}),
+        json!({"model":"m","choices":[]}),
+        json!({"model":"m","choices":[{},{}]}),
+    ] {
+        assert!(chat_response(bad).is_err());
+    }
+    let mut bad = response();
+    bad["choices"][0]["message"]["role"] = json!("user");
+    assert!(chat_response(bad).is_err());
+    let mut bad = response();
+    bad["choices"][0]["message"]["tool_calls"] =
+        json!([{"function":{"name":"f","arguments":"bad json"}}]);
+    assert!(chat_response(bad).is_err());
+}
