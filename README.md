@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/logo-dark.svg">
+    <img src=".github/assets/logo-light.svg" alt="MagicMtn mountain" width="180" height="180">
+  </picture>
+</p>
+
 # Provider for Google Cloud
 
 MagicMtn provider for Google Cloud. It currently implements managed, non-streaming text chat through the OpenAI-compatible endpoint of Google's Agent Platform (Vertex AI), including function tools, token usage, and finish reasons. Google tool-call metadata, including thought signatures, is preserved across turns.
