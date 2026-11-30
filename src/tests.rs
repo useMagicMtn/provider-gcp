@@ -133,15 +133,31 @@ async fn http_errors_are_not_replayed_or_echoed() {
             post(move || async move {
                 (
                     status,
-                    [("location", "https://example.com/")],
+                    [
+                        ("location", "https://example.com/"),
+                        ("retry-after", "12"),
+                        ("x-goog-request-id", "request_123"),
+                    ],
                     "sensitive upstream response",
                 )
             }),
         );
         let (provider, auth_count, server) = mock(app).await;
-        let err = provider.infer(&request()).await.unwrap_err().to_string();
-        assert!(err.contains(&status.as_u16().to_string()));
-        assert!(!err.contains("sensitive"));
+        let err = provider.infer(&request()).await.unwrap_err();
+        let failure = err
+            .downcast_ref::<magicmtn_sdk::plugin::ProviderFailure>()
+            .unwrap();
+        failure.validate().unwrap();
+        assert_eq!(failure.diagnostics.upstream_status, Some(status.as_u16()));
+        assert_eq!(failure.diagnostics.retry_after_ms, Some(12_000));
+        assert_eq!(failure.diagnostics.context["request_id"], "request_123");
+        assert!(failure.diagnostics.action.is_some());
+        assert!(!failure.error.retryable);
+        assert!(
+            !serde_json::to_string(failure)
+                .unwrap()
+                .contains("sensitive")
+        );
         assert_eq!(auth_count.load(Ordering::SeqCst), 1);
         server.abort();
     }
@@ -278,4 +294,167 @@ fn response_validation_and_text_normalization() {
     bad["choices"][0]["message"]["tool_calls"] =
         json!([{"function":{"name":"f","arguments":"bad json"}}]);
     assert!(chat_response(bad).is_err());
+}
+
+#[test]
+fn untrusted_diagnostic_headers_are_bounded_and_ignored() {
+    for (retry, id) in [
+        ("604801", "credential/path"),
+        ("-1", "Bearer secret"),
+        ("18446744073709551615", "prompt: secret"),
+        ("Wed, 21 Oct 2015 07:28:00 GMT", ""),
+    ] {
+        let mut headers = HeaderMap::new();
+        headers.insert("retry-after", retry.parse().unwrap());
+        headers.insert("x-goog-request-id", id.parse().unwrap());
+        let failure = error::http_error(StatusCode::TOO_MANY_REQUESTS, &headers)
+            .downcast::<magicmtn_sdk::plugin::ProviderFailure>()
+            .unwrap();
+        failure.validate().unwrap();
+        assert_eq!(failure.diagnostics.reason, "resource_exhausted");
+        assert_eq!(failure.diagnostics.retry_after_ms, None);
+        assert!(!failure.diagnostics.context.contains_key("request_id"));
+    }
+}
+
+#[tokio::test]
+async fn malformed_and_oversized_responses_have_safe_diagnostics() {
+    for (body, reason) in [
+        ("secret invalid JSON".to_owned(), "response_json_invalid"),
+        (
+            json!({"model":"secret","choices":[]}).to_string(),
+            "response_contract_invalid",
+        ),
+        ("s".repeat(16 * 1024 * 1024 + 1), "response_too_large"),
+    ] {
+        let app = Router::new().route(PATH, post(move || async move { body }));
+        let (provider, count, server) = mock(app).await;
+        let failure = provider
+            .infer(&request())
+            .await
+            .unwrap_err()
+            .downcast::<magicmtn_sdk::plugin::ProviderFailure>()
+            .unwrap();
+        failure.validate().unwrap();
+        assert_eq!(failure.diagnostics.reason, reason);
+        assert!(!serde_json::to_string(&failure).unwrap().contains("secret"));
+        assert!(!failure.error.retryable);
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+        server.abort();
+    }
+}
+
+#[tokio::test]
+async fn connection_failure_does_not_expose_endpoint_or_credentials() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = Url::parse(&format!(
+        "http://{}/secret-project",
+        listener.local_addr().unwrap()
+    ))
+    .unwrap();
+    drop(listener);
+    let provider = GoogleProvider {
+        runtime: Arc::new(OnceCell::new_with(Some(
+            Runtime::new(
+                endpoint,
+                RotatingCredentials(Arc::new(AtomicUsize::new(0))).into(),
+            )
+            .unwrap(),
+        ))),
+    };
+    let failure = provider
+        .infer(&request())
+        .await
+        .unwrap_err()
+        .downcast::<magicmtn_sdk::plugin::ProviderFailure>()
+        .unwrap();
+    failure.validate().unwrap();
+    assert_eq!(failure.diagnostics.reason, "connection_failed");
+    let wire = serde_json::to_string(&failure).unwrap();
+    for secret in ["127.0.0.1", "secret-project", "test-token"] {
+        assert!(!wire.contains(secret));
+    }
+}
+
+#[derive(Debug)]
+struct FailedCredentials {
+    no_headers: bool,
+}
+
+impl CredentialsProvider for FailedCredentials {
+    async fn headers(
+        &self,
+        _: http::Extensions,
+    ) -> std::result::Result<
+        CacheableResource<HeaderMap>,
+        google_cloud_auth::errors::CredentialsError,
+    > {
+        if self.no_headers {
+            Ok(CacheableResource::NotModified)
+        } else {
+            Err(google_cloud_auth::errors::CredentialsError::new(
+                false,
+                "secret credential token and path",
+                std::io::Error::other("secret credential source"),
+            ))
+        }
+    }
+    async fn universe_domain(&self) -> Option<String> {
+        None
+    }
+}
+
+#[tokio::test]
+async fn credential_failures_are_typed_and_redacted_before_http() {
+    for (no_headers, reason) in [
+        (true, "credential_headers_missing"),
+        (false, "credential_refresh_failed"),
+    ] {
+        let provider = GoogleProvider::new(
+            GoogleConfig {
+                project: "test-project".into(),
+                location: "global".into(),
+            },
+            FailedCredentials { no_headers }.into(),
+        )
+        .unwrap();
+        let failure = provider
+            .infer(&request())
+            .await
+            .unwrap_err()
+            .downcast::<magicmtn_sdk::plugin::ProviderFailure>()
+            .unwrap();
+        failure.validate().unwrap();
+        assert_eq!(failure.diagnostics.reason, reason);
+        assert!(!serde_json::to_string(&failure).unwrap().contains("secret"));
+    }
+}
+
+#[test]
+fn invalid_explicit_routing_has_actionable_diagnostics() {
+    let result = GoogleProvider::new(
+        GoogleConfig {
+            project: "secret.invalid/path".into(),
+            location: "global".into(),
+        },
+        FailedCredentials { no_headers: false }.into(),
+    );
+    let failure = result
+        .err()
+        .unwrap()
+        .downcast::<magicmtn_sdk::plugin::ProviderFailure>()
+        .unwrap();
+    failure.validate().unwrap();
+    assert_eq!(failure.diagnostics.reason, "routing_invalid");
+    assert!(!serde_json::to_string(&failure).unwrap().contains("secret"));
+}
+
+#[test]
+fn nonstandard_http_status_cannot_invalidate_diagnostics() {
+    let failure = error::http_error(StatusCode::from_u16(700).unwrap(), &HeaderMap::new())
+        .downcast::<magicmtn_sdk::plugin::ProviderFailure>()
+        .unwrap();
+    failure.validate().unwrap();
+    assert_eq!(failure.diagnostics.reason, "http_rejected");
+    assert_eq!(failure.diagnostics.upstream_status, None);
 }

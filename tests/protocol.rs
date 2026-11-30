@@ -1,17 +1,17 @@
 #![cfg(feature = "plugin")]
+use magicmtn_sdk::plugin::{Outcome, Response};
 use serde_json::{Value, json};
 use std::{
     io::Write,
     process::{Command, Stdio},
 };
 
-#[test]
-fn persistent_discovery_rejection_and_shutdown_without_credentials() {
+fn rpc(version: u32, operations: Vec<Value>) -> Vec<Response> {
     let mut child = Command::new(env!("CARGO_BIN_EXE_magicmtn-provider-google"))
         .env_remove("GOOGLE_CLOUD_PROJECT")
         .env(
             "GOOGLE_APPLICATION_CREDENTIALS",
-            "/nonexistent/google-provider-test.json",
+            "/nonexistent/secret-adc.json",
         )
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -19,18 +19,11 @@ fn persistent_discovery_rejection_and_shutdown_without_credentials() {
         .spawn()
         .unwrap();
     let mut stdin = child.stdin.take().unwrap();
-    let operations = [
-        json!({"name":"describe"}),
-        json!({"name":"sandbox_create","arguments":{"template":"test"}}),
-        json!({"name":"infer","arguments":{"request":{"model":{"model":"google/test","provider":"google","version":null,"parameters":{}},"task":"chat","input":{"messages":[{"role":"user","content":"Hello"}]}}}}),
-        json!({"name":"describe"}),
-        json!({"name":"shutdown"}),
-    ];
     for (id, operation) in operations.iter().enumerate() {
         writeln!(
             stdin,
             "{}",
-            json!({"id":id,"protocol_version":1,"provider":"google","operation":operation})
+            json!({"id":id,"protocol_version":version,"provider":"google","operation":operation})
         )
         .unwrap();
     }
@@ -42,51 +35,85 @@ fn persistent_discovery_rejection_and_shutdown_without_credentials() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(output.stderr.is_empty());
-    // Decode the wire output with the SDK types used by Cloud's provider host.
-    let typed: Vec<magicmtn_sdk::plugin::Response> = String::from_utf8_lossy(&output.stdout)
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(!text.contains("secret-adc"));
+    assert!(!text.contains("secret-parameter"));
+    let responses: Vec<Response> = text
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
-    let magicmtn_sdk::plugin::Outcome::Ok(magicmtn_sdk::plugin::Value::Description(manifest)) =
-        &typed[0].outcome
-    else {
-        panic!("SDK could not decode provider discovery")
-    };
-    assert_eq!(
-        manifest.manifest_version,
-        magicmtn_sdk::plugin::MANIFEST_VERSION
-    );
-    assert_eq!(manifest.provider_version, env!("CARGO_PKG_VERSION"));
-    let responses: Vec<Value> = String::from_utf8(output.stdout)
-        .unwrap()
-        .lines()
-        .map(|s| serde_json::from_str(s).unwrap())
-        .collect();
-    assert_eq!(responses.len(), 5);
+    assert_eq!(responses.len(), operations.len());
     for (id, response) in responses.iter().enumerate() {
-        assert_eq!(response["id"], id);
-        assert_eq!(response["provider"], "google");
-        assert_eq!(response["protocol_version"], 1);
+        assert_eq!(response.id, id as u64);
+        assert_eq!(response.provider, "google");
+        assert_eq!(response.protocol_version, version);
     }
-    for index in [0, 3] {
-        let capabilities = &responses[index]["outcome"]["ok"]["value"]["capabilities"];
-        assert_eq!(capabilities["inference_tasks"], json!(["chat"]));
-        assert_eq!(capabilities["sandbox_operations"], json!([]));
-        assert!(
-            capabilities
-                .get("inference_deployment_operations")
-                .is_none()
+    responses
+}
+
+#[test]
+fn persistent_discovery_failures_and_shutdown_support_legacy_and_diagnostic_protocols() {
+    for version in [1, 5] {
+        let inference = json!({"name":"infer","arguments":{"request":{"model":{"model":"google/test","provider":"google","version":null,"parameters":{}},"task":"chat","input":{"messages":[{"role":"user","content":"Hello"}]}}}});
+        let mut invalid = inference.clone();
+        invalid["arguments"]["request"]["model"]["parameters"] = json!({"secret-parameter":true});
+        let responses = rpc(
+            version,
+            vec![
+                json!({"name":"describe"}),
+                json!({"name":"sandbox_create","arguments":{"template":"test"}}),
+                inference,
+                invalid,
+                json!({"name":"describe"}),
+                json!({"name":"shutdown"}),
+            ],
         );
+        for index in [0, 4] {
+            let Outcome::Ok(magicmtn_sdk::plugin::Value::Description(manifest)) =
+                &responses[index].outcome
+            else {
+                panic!("SDK could not decode discovery")
+            };
+            assert_eq!(
+                manifest.manifest_version,
+                magicmtn_sdk::plugin::MANIFEST_VERSION
+            );
+            assert_eq!(manifest.provider_version, env!("CARGO_PKG_VERSION"));
+            assert_eq!(manifest.capabilities.inference_tasks, vec!["chat"]);
+            assert!(manifest.capabilities.sandbox_operations.is_empty());
+            assert!(manifest.credential.is_none());
+        }
+        for (index, reason, message) in [
+            (2, "project_missing", "GOOGLE_CLOUD_PROJECT is required"),
+            (
+                3,
+                "request_invalid",
+                "unsupported Google inference parameter; use the parameters listed in the usage guide",
+            ),
+        ] {
+            match &responses[index].outcome {
+                Outcome::Failure(failure) if version == 5 => {
+                    failure.validate().unwrap();
+                    assert_eq!(failure.diagnostics.reason, reason);
+                    assert!(failure.diagnostics.action.is_some());
+                    assert_eq!(failure.error.message, message);
+                    assert_eq!(
+                        failure.error.code,
+                        magicmtn_sdk::plugin::ErrorCode::InvalidRequest
+                    );
+                    assert!(!failure.error.retryable);
+                }
+                Outcome::Error(error) if version == 1 => {
+                    assert_eq!(error.message, message);
+                    assert_eq!(error.code, magicmtn_sdk::plugin::ErrorCode::InvalidRequest);
+                    assert!(!error.retryable);
+                }
+                outcome => panic!("unexpected outcome: {outcome:?}"),
+            }
+        }
+        let wire = serde_json::to_value(&responses[1]).unwrap();
+        assert_eq!(wire["outcome"]["error"]["code"], "unsupported_operation");
+        let wire = serde_json::to_value(&responses[5]).unwrap();
+        assert_eq!(wire["outcome"]["ok"]["kind"], "done");
     }
-    assert_eq!(
-        responses[1]["outcome"]["error"]["code"],
-        "unsupported_operation"
-    );
-    assert_eq!(responses[2]["outcome"]["error"]["code"], "internal");
-    assert_eq!(responses[2]["outcome"]["error"]["retryable"], false);
-    assert_eq!(
-        responses[2]["outcome"]["error"]["message"],
-        "provider operation failed"
-    );
-    assert_eq!(responses[4]["outcome"]["ok"]["kind"], "done");
 }

@@ -1,11 +1,14 @@
 [package]
 name = "magicmtn-provider-google"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 publish = false
 description = "Provider for Google Cloud managed chat inference in MagicMtn"
 readme = "README.md"
-include = ["src/**", "tests/**", "Cargo.toml", "Cargo.lock", "README.md", "CONTRIBUTING.md", "AGENTS.md", ".cargo/config.toml.example", "package.sh"]
+include = ["src/**", "tests/**", "Cargo.toml", "Cargo.lock", "README.md", "CONTRIBUTING.md", "AGENTS.md", ".cargo/config.toml.example", "package.sh", "SDK_REVISION", "USAGE.md"]
+
+[package.metadata.magicmtn]
+protocol-version = 5
 
 [[bin]]
 name = "magicmtn-provider-google"
