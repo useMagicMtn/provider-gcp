@@ -1,12 +1,16 @@
 //! Google Cloud managed chat inference via the Agent Platform OpenAI endpoint.
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use google_cloud_auth::credentials::{Builder, CacheableResource, Credentials};
+use magicmtn_sdk::plugin::ErrorCode;
 use magicmtn_sdk::{BoxFuture, InferenceBackend, InferenceRequest, InferenceResponse};
 use reqwest::Client;
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 use tokio::sync::OnceCell;
 use url::Url;
+
+mod error;
+use error::{failure, invalid_request};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -21,7 +25,7 @@ impl GoogleConfig {
     pub fn from_env() -> Result<Self> {
         Ok(Self {
             project: std::env::var("GOOGLE_CLOUD_PROJECT")
-                .context("GOOGLE_CLOUD_PROJECT is required")?,
+                .map_err(|_| failure(ErrorCode::InvalidRequest, "project_missing", "GOOGLE_CLOUD_PROJECT is required", "Set GOOGLE_CLOUD_PROJECT on the provider host to the project used for inference."))?,
             location: std::env::var("GOOGLE_CLOUD_LOCATION").unwrap_or_else(|_| "global".into()),
         })
     }
@@ -63,20 +67,28 @@ impl Runtime {
             client: Client::builder()
                 .timeout(Duration::from_secs(300))
                 .redirect(reqwest::redirect::Policy::none())
-                .build()?,
+                .build()
+                .map_err(|_| {
+                    failure(
+                        ErrorCode::Internal,
+                        "http_client_initialization_failed",
+                        "Could not initialize Google HTTP transport",
+                        "Check the provider host's TLS and networking configuration.",
+                    )
+                })?,
             endpoint,
             credentials,
         })
     }
 
     fn from_env() -> Result<Self> {
-        let endpoint = GoogleConfig::from_env()?.endpoint()?;
+        let endpoint = GoogleConfig::from_env()?.endpoint().map_err(|_| {
+            failure(ErrorCode::InvalidRequest, "routing_invalid", "Invalid Google Cloud routing configuration", "Set GOOGLE_CLOUD_PROJECT and GOOGLE_CLOUD_LOCATION to lowercase letters, digits, and internal hyphens; do not use URLs or paths.")
+        })?;
         let credentials = Builder::default()
             .with_scopes(["https://www.googleapis.com/auth/cloud-platform"])
             .build()
-            .map_err(|_| {
-                anyhow::anyhow!("could not load Google Application Default Credentials")
-            })?;
+            .map_err(|_| error::credentials_error("credentials_unavailable"))?;
         Self::new(endpoint, credentials)
     }
 
@@ -84,27 +96,33 @@ impl Runtime {
         // Request headers each time; Google's credential implementation caches and refreshes tokens.
         let headers = match self.credentials.headers(http::Extensions::new()).await {
             Ok(CacheableResource::New { data, .. }) => data,
-            Ok(CacheableResource::NotModified) => bail!("Google credentials returned no headers"),
-            Err(_) => bail!("could not obtain Google authentication headers"),
+            Ok(CacheableResource::NotModified) => {
+                return Err(error::credentials_error("credential_headers_missing"));
+            }
+            Err(_) => return Err(error::credentials_error("credential_refresh_failed")),
         };
         // No replay of inference requests, including 401, 429, and 5xx responses.
-        let response = self
+        let mut response = self
             .client
             .post(self.endpoint.clone())
             .headers(headers)
             .json(&body)
             .send()
             .await
-            .context("Google inference service unavailable")?;
-        ensure!(
-            response.status().is_success(),
-            "Google inference returned HTTP {}",
-            response.status()
-        );
-        response
-            .json()
-            .await
-            .context("invalid Google inference response JSON")
+            .map_err(error::transport_error)?;
+        if !response.status().is_success() {
+            return Err(error::http_error(response.status(), response.headers()));
+        }
+        // Bound buffering even when Content-Length is missing or dishonest.
+        const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(error::transport_error)? {
+            if chunk.len() > MAX_RESPONSE_BYTES - bytes.len() {
+                return Err(error::response_error("response_too_large"));
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        serde_json::from_slice(&bytes).map_err(|_| error::response_error("response_json_invalid"))
     }
 }
 
@@ -124,7 +142,14 @@ impl GoogleProvider {
     pub fn new(config: GoogleConfig, credentials: Credentials) -> Result<Self> {
         Ok(Self {
             runtime: Arc::new(OnceCell::new_with(Some(Runtime::new(
-                config.endpoint()?,
+                config.endpoint().map_err(|_| {
+                    failure(
+                        ErrorCode::InvalidRequest,
+                        "routing_invalid",
+                        "Invalid Google Cloud routing configuration",
+                        "Use lowercase project and location identifiers, not URLs or paths.",
+                    )
+                })?,
                 credentials,
             )?))),
         })
@@ -137,6 +162,7 @@ impl GoogleProvider {
             .get_or_try_init(|| async { Runtime::from_env() })
             .await?;
         chat_response(runtime.post(body).await?)
+            .map_err(|_| error::response_error("response_contract_invalid"))
     }
 }
 
@@ -146,13 +172,20 @@ impl InferenceBackend for GoogleProvider {
     }
 }
 
+macro_rules! ensure_request {
+    ($condition:expr, $message:literal $(,)?) => {
+        if !$condition {
+            return Err(invalid_request($message));
+        }
+    };
+}
+
 fn chat_body(request: &InferenceRequest) -> Result<Value> {
-    ensure!(
+    ensure_request!(
         request.task == "chat",
-        "unsupported inference task: {}",
-        request.task
+        "Only the chat inference task is supported"
     );
-    ensure!(
+    ensure_request!(
         request
             .model
             .provider
@@ -160,12 +193,12 @@ fn chat_body(request: &InferenceRequest) -> Result<Value> {
             .is_none_or(|p| p == "google"),
         "incorrect inference provider"
     );
-    ensure!(
+    ensure_request!(
         request.model.version.is_none(),
         "put the serving version in the model name"
     );
     let model = &request.model.model;
-    ensure!(
+    ensure_request!(
         model
             .split_once('/')
             .is_some_and(|(publisher, name)| !publisher.is_empty()
@@ -174,7 +207,7 @@ fn chat_body(request: &InferenceRequest) -> Result<Value> {
             && model
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b"/-_.@".contains(&b)),
-        "model must be publisher/model, for example google/gemini-3.8-flash"
+        "model must be publisher/model, for example google/YOUR_MODEL_ID"
     );
     let mut body = if request.model.parameters.is_null() {
         json!({})
@@ -183,9 +216,9 @@ fn chat_body(request: &InferenceRequest) -> Result<Value> {
     };
     let parameters = body
         .as_object_mut()
-        .context("model parameters must be an object")?;
+        .ok_or_else(|| invalid_request("model parameters must be an object"))?;
     for key in parameters.keys() {
-        ensure!(
+        ensure_request!(
             matches!(
                 key.as_str(),
                 "temperature"
@@ -200,41 +233,41 @@ fn chat_body(request: &InferenceRequest) -> Result<Value> {
                     | "tool_choice"
                     | "reasoning_effort"
             ),
-            "unsupported Google inference parameter: {key}"
+            "unsupported Google inference parameter; use the parameters listed in the usage guide"
         );
     }
-    ensure!(
+    ensure_request!(
         !(parameters.contains_key("max_tokens")
             && parameters.contains_key("max_completion_tokens")),
         "supply only one of max_tokens and max_completion_tokens"
     );
-    ensure!(
+    ensure_request!(
         request
             .input
             .as_object()
             .is_some_and(|o| o.keys().all(|k| matches!(k.as_str(), "messages" | "tools"))),
         "chat input must contain only messages and optional tools"
     );
-    let input = magicmtn_sdk::chat::normalize_input(&request.input)?;
+    let input = magicmtn_sdk::chat::normalize_input(&request.input).map_err(|_| invalid_request("Invalid chat messages or function tools; provide valid roles, JSON object arguments, and matching tool call IDs"))?;
     let mut messages = input["messages"]
         .as_array()
-        .context("chat messages required")?
+        .ok_or_else(|| invalid_request("chat messages required"))?
         .clone();
-    ensure!(!messages.is_empty(), "chat messages required");
+    ensure_request!(!messages.is_empty(), "chat messages required");
     for message in &mut messages {
-        ensure!(
+        ensure_request!(
             matches!(
                 message["role"].as_str(),
                 Some("system" | "user" | "assistant" | "tool")
             ),
             "unsupported chat role"
         );
-        ensure!(
+        ensure_request!(
             message["content"].is_string(),
             "only text chat content is supported"
         );
         if message["role"] == "tool" {
-            ensure!(
+            ensure_request!(
                 message["tool_call_id"]
                     .as_str()
                     .is_some_and(|id| !id.is_empty()),
@@ -245,7 +278,7 @@ fn chat_body(request: &InferenceRequest) -> Result<Value> {
             for call in calls {
                 call["function"]
                     .as_object_mut()
-                    .context("tool function required")?
+                    .ok_or_else(|| invalid_request("tool function required"))?
                     .remove("index");
             }
         }
@@ -255,9 +288,11 @@ fn chat_body(request: &InferenceRequest) -> Result<Value> {
     body["stream"] = json!(false);
     body["n"] = json!(1);
     if let Some(tools) = input.get("tools") {
-        let tools = tools.as_array().context("tools must be an array")?;
+        let tools = tools
+            .as_array()
+            .ok_or_else(|| invalid_request("tools must be an array"))?;
         for tool in tools {
-            ensure!(
+            ensure_request!(
                 tool["type"] == "function"
                     && tool["function"]["name"]
                         .as_str()
