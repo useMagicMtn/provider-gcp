@@ -1,11 +1,11 @@
 [package]
 name = "magicmtn-provider-google"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2024"
 publish = false
-description = "Provider for Google Cloud managed chat inference in MagicMtn"
+description = "Google Cloud inference and GKE microVM sandboxes for MagicMtn"
 readme = "README.md"
-include = ["src/**", "tests/**", "Cargo.toml", "Cargo.lock", "README.md", "CONTRIBUTING.md", "AGENTS.md", ".cargo/config.toml.example", "package.sh", "SDK_REVISION", "USAGE.md"]
+include = ["src/**/*.rs", "src/**/*.py", "tests/*.rs", "tests/*.py", "examples/**", "Cargo.toml", "Cargo.lock", "README.md", "CONTRIBUTING.md", "AGENTS.md", ".cargo/config.toml.example", "package.sh", "SDK_REVISION", "USAGE.md"]
 
 [package.metadata.magicmtn]
 protocol-version = 5
@@ -26,10 +26,16 @@ anyhow = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 serde_json = "1"
 url = "2"
-tokio = { version = "1", features = ["sync"] }
+tokio = { version = "1", features = ["sync", "time", "net"] }
 google-cloud-auth = "1.18"
 http = "1"
+serde = { version = "1", features = ["derive"] }
+base64 = "0.23"
+sha2 = "0.11"
+futures-util = { version = "0.3", features = ["sink"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
 
 [dev-dependencies]
-axum = "0.7"
+axum = { version = "0.7", features = ["ws"] }
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }

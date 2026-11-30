@@ -20,7 +20,11 @@ Tests use loopback HTTP, fake credentials, and credential-free RPC; they allocat
 ## Code map
 
 - `src/lib.rs`: routing, credentials, HTTP transport, chat translation, and `InferenceBackend`.
-- `src/main.rs`: persistent inference RPC entry point.
+- `src/main.rs`: combined persistent sandbox and inference RPC entry point.
+- `src/sandbox/backend.rs`: SDK sandbox trait adaptation and lazy ADC loading.
+- `src/sandbox/gke.rs`: GKE routing, TLS, isolation checks, immutable references, Job lifecycle and native Kubernetes exec.
+- `src/sandbox/agent.py`, `src/sandbox/idle.py`: bounded in-sandbox command execution and process cleanup.
+- `examples/gke-*.json`: operator-installed RBAC and sandbox network policy.
 - `src/tests.rs`: mock HTTP and library contract tests.
 - `tests/protocol.rs`: executable protocol and SDK protocol compatibility.
 - `package.sh`: native executable archive and checksum manifest.
@@ -38,4 +42,4 @@ Tests use loopback HTTP, fake credentials, and credential-free RPC; they allocat
 
 Pin the SDK and provider framework together using `SDK_REVISION`. Keep Cargo package metadata and the native archive protocol in sync. Preserve the `Cargo.toml`, `Cargo.lock`, and `src/` source-build layout.
 
-Return validated SDK `ProviderFailure` values with provider-owned reasons and recovery actions. Never forward arbitrary upstream text, URLs, credential paths, prompts or tokens. Bound request IDs and retry delays. Keep inference replay disabled and report live validation separately from mock tests.
+Return validated SDK `ProviderFailure` values with provider-owned reasons and recovery actions. Never forward arbitrary upstream text, URLs, credential paths, prompts or tokens. Bound request IDs and retry delays. Keep inference replay disabled and report live validation separately from mock tests. GKE uses only existing infrastructure and the microvm RuntimeClass. Keep UID preconditions, scoped references, network policy checks, token-free sandbox configuration, literal argv, output bounds and process-group cleanup. Do not replay mutations or exec after uncertain outcomes.

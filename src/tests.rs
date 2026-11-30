@@ -70,6 +70,7 @@ async fn mock(
     let runtime = Runtime::new(endpoint, RotatingCredentials(count.clone()).into()).unwrap();
     let provider = GoogleProvider {
         runtime: Arc::new(OnceCell::new_with(Some(runtime))),
+        ..GoogleProvider::default()
     };
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     (provider, count, server)
@@ -361,6 +362,7 @@ async fn connection_failure_does_not_expose_endpoint_or_credentials() {
             )
             .unwrap(),
         ))),
+        ..GoogleProvider::default()
     };
     let failure = provider
         .infer(&request())

@@ -80,7 +80,7 @@ fn persistent_discovery_failures_and_shutdown_support_legacy_and_diagnostic_prot
             );
             assert_eq!(manifest.provider_version, env!("CARGO_PKG_VERSION"));
             assert_eq!(manifest.capabilities.inference_tasks, vec!["chat"]);
-            assert!(manifest.capabilities.sandbox_operations.is_empty());
+            assert_eq!(manifest.capabilities.sandbox_operations.len(), 6);
             assert!(manifest.credential.is_none());
         }
         for (index, reason, message) in [
@@ -112,8 +112,41 @@ fn persistent_discovery_failures_and_shutdown_support_legacy_and_diagnostic_prot
             }
         }
         let wire = serde_json::to_value(&responses[1]).unwrap();
-        assert_eq!(wire["outcome"]["error"]["code"], "unsupported_operation");
+        if version == 5 {
+            assert_eq!(
+                wire["outcome"]["failure"]["diagnostics"]["reason"],
+                "sandbox_template_invalid"
+            );
+        } else {
+            assert_eq!(wire["outcome"]["error"]["code"], "invalid_request");
+        }
         let wire = serde_json::to_value(&responses[5]).unwrap();
         assert_eq!(wire["outcome"]["ok"]["kind"], "done");
+    }
+}
+
+#[test]
+fn valid_sandbox_request_reaches_gke_configuration_without_affecting_discovery() {
+    for version in [1, 5] {
+        let responses = rpc(
+            version,
+            vec![
+                json!({"name":"sandbox_create","arguments":{"template":format!("image:registry.example/canonical@sha256:{}|55555555-5555-4555-8555-555555555555","a".repeat(64)),"ttl_seconds":60}}),
+                json!({"name":"describe"}),
+                json!({"name":"shutdown"}),
+            ],
+        );
+        match &responses[0].outcome {
+            Outcome::Failure(f) if version == 5 => {
+                f.validate().unwrap();
+                assert_eq!(f.diagnostics.reason, "gke_configuration_missing");
+                assert_eq!(f.diagnostics.context["operation"], "sandbox");
+            }
+            Outcome::Error(e) if version == 1 => {
+                assert_eq!(e.code, magicmtn_sdk::plugin::ErrorCode::InvalidRequest)
+            }
+            other => panic!("unexpected response: {other:?}"),
+        }
+        assert!(matches!(responses[1].outcome, Outcome::Ok(_)));
     }
 }

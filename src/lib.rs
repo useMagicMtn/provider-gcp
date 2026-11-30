@@ -10,7 +10,9 @@ use tokio::sync::OnceCell;
 use url::Url;
 
 mod error;
+mod sandbox;
 use error::{failure, invalid_request};
+pub use sandbox::{GkeConfig, capabilities};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -126,11 +128,13 @@ impl Runtime {
     }
 }
 
-/// Cloneable provider. Environment configuration and ADC are loaded on first inference,
+/// Cloneable provider. Environment configuration and ADC are loaded on first use,
 /// allowing protocol discovery and shutdown without credentials or network access.
 #[derive(Clone, Default)]
 pub struct GoogleProvider {
     runtime: Arc<OnceCell<Runtime>>,
+    sandbox_config: Option<GkeConfig>,
+    sandbox_credentials: Arc<OnceCell<Credentials>>,
 }
 
 impl GoogleProvider {
@@ -139,8 +143,10 @@ impl GoogleProvider {
     }
 
     /// Embed with explicit Google credentials; endpoint routing remains Google-only.
+    /// GKE credentials must include cloud-platform and userinfo.email OAuth scopes.
     pub fn new(config: GoogleConfig, credentials: Credentials) -> Result<Self> {
         Ok(Self {
+            sandbox_credentials: Arc::new(OnceCell::new_with(Some(credentials.clone()))),
             runtime: Arc::new(OnceCell::new_with(Some(Runtime::new(
                 config.endpoint().map_err(|_| {
                     failure(
@@ -152,7 +158,15 @@ impl GoogleProvider {
                 })?,
                 credentials,
             )?))),
+            ..Self::default()
         })
+    }
+
+    /// Select an existing GKE microVM cluster for embedded sandbox operations.
+    #[must_use]
+    pub fn with_gke_config(mut self, config: GkeConfig) -> Self {
+        self.sandbox_config = Some(config);
+        self
     }
 
     async fn infer_inner(&self, request: &InferenceRequest) -> Result<InferenceResponse> {

@@ -22,7 +22,7 @@ Set these variables in the process running the provider and restart the host aft
 | `GOOGLE_CLOUD_LOCATION`          | Location; defaults to `global`.                                          |
 | `GOOGLE_APPLICATION_CREDENTIALS` | Optional ADC credential file configuration; otherwise use the ADC chain. |
 
-The official `google-cloud-auth` library obtains and refreshes credentials with the `cloud-platform` scope. The provider requests authentication headers for each invocation, including ADC quota-project headers. Keep credential files and tokens on the provider host, outside model registrations, RPC payloads, archives, and logs. A fixed access token or Gemini Developer API key is not the authentication interface.
+The official `google-cloud-auth` library obtains and refreshes inference credentials with the `cloud-platform` scope. The provider requests authentication headers for each invocation, including ADC quota-project headers. Keep credential files and tokens on the provider host, outside model registrations, RPC payloads, archives, and logs. A fixed access token or Gemini Developer API key is not the authentication interface.
 
 Routing is fixed to Google's public cloud:
 
@@ -66,3 +66,56 @@ Requests have a 300-second timeout, redirects are disabled, and inference is nev
 ## Embed the provider
 
 Library consumers can disable default features and construct `GoogleProvider::new(config, credentials)` with a `GoogleConfig` and `google_cloud_auth::credentials::Credentials`. `GoogleProvider::from_env()` loads configuration and ADC on the first valid inference request. Discovery and shutdown work without credentials or network access.
+
+## GKE microVM sandboxes
+
+Use an existing GKE Standard cluster with a microVM-enabled node pool, NetworkPolicy enforcement or Dataplane V2, and control-plane network access from the provider host. The adapter uses Google's native ADC library and Kubernetes HTTPS/WebSocket APIs; neither `gcloud`, `kubectl`, nor Python is required on the provider host. Python 3 is required inside the sandbox image.
+
+Enable the Kubernetes Engine API (`container.googleapis.com`). Give the ADC principal `container.clusters.get` access to the selected cluster, for example through `roles/container.clusterViewer`. Separately grant the Kubernetes permissions in the RBAC example below. The provider selects existing infrastructure; it does not create clusters, node pools, namespaces or IAM bindings.
+
+Create a node pool following Google's [GKE microVM setup](https://docs.cloud.google.com/kubernetes-engine/docs/how-to/sandbox-pods#enable-microvm). For example, after choosing a machine type that supports nested virtualization:
+
+```sh
+gcloud container node-pools create sandbox-microvms \
+  --project=YOUR_PROJECT_ID \
+  --cluster=YOUR_CLUSTER \
+  --location=YOUR_GKE_LOCATION \
+  --sandbox=type=microvm \
+  --enable-nested-virtualization \
+  --machine-type=YOUR_SUPPORTED_MACHINE_TYPE
+```
+
+Use an administrator's Kubernetes context to install the [RBAC example](examples/gke-rbac.json) and [sandbox NetworkPolicy](examples/gke-network-policy.json). Replace `REPLACE_WITH_ADC_PRINCIPAL_EMAIL` in both RBAC bindings with the user or impersonated Google service account email used by ADC. If you change the namespace, update it throughout both files and the host configuration.
+
+```sh
+kubectl apply -f examples/gke-rbac.json
+kubectl apply -f examples/gke-network-policy.json
+export GOOGLE_CLOUD_PROJECT=your-project-id
+export MAGICMTN_GOOGLE_GKE_LOCATION=us-central1
+export MAGICMTN_GOOGLE_GKE_CLUSTER=your-cluster
+export MAGICMTN_GOOGLE_GKE_NAMESPACE=magicmtn-sandboxes
+```
+
+GKE location is independent of `GOOGLE_CLOUD_LOCATION`, which remains the inference location. GKE requests both `cloud-platform` and `userinfo.email` OAuth scopes so Kubernetes can identify the principal by email for RBAC. When supplying explicit credentials to the library or configuring host VM access scopes, include both scopes; see [GKE API authentication](https://docs.cloud.google.com/kubernetes-engine/docs/how-to/api-server-authentication). The namespace defaults to `magicmtn-sandboxes`. Keep ADC on the host; sandboxes receive neither ADC credentials nor Kubernetes service-account tokens.
+
+The policy denies incoming connections and outgoing private, loopback and link-local traffic, including metadata HTTP access. It permits public IPv4 destinations and DNS on port 53. Sandbox Pods use Google's VPC DNS resolver at `169.254.169.254` for name resolution; HTTP metadata access on the same address remains blocked. The adapter requires the supplied policy's exact spec, rejects additional policies in the namespace, and verifies that the cluster has policy enforcement enabled. Keep this namespace dedicated to sandboxes. Avoid sidecar injection. Sandboxes always request `runtimeClassName: microvm`; the provider never falls back to regular containers or gVisor.
+
+### Images and lifecycle
+
+Provide an immutable `linux/amd64` OCI image. MagicMtn Canonical includes Python 3 and a writable `/workspace` for UID 10001. Nodes must be able to pull the chosen digest; configure registry pull permissions on the nodes separately. Image preparation validates the reference, platform selection and cluster prerequisites and returns the same digest; it does not build, publish or pull an image. Image availability is observed during Pod startup. Start Pi through a MagicMtn harness session to initialize its managed environment and model gateway configuration.
+
+Create through the SDK with a template in this form, using a new nonzero UUID for each logical session:
+
+```text
+image:REGISTRY/REPOSITORY@sha256:DIGEST|SESSION_UUID
+```
+
+The explicit `gke-microvm:` prefix accepts the same image and session suffix. Repeating create for an existing matching Job returns its saved identity; a different image or TTL is rejected. Each Job has one sandbox container, no automatic workload restarts, a native lifetime capped at eight hours, and automatic Job cleanup five minutes after completion. Specify a shorter positive lifetime with `create_with_ttl`; the default is eight hours. Stopped sandboxes cannot be resumed.
+
+Keep the complete returned `ProviderSandbox`. Its reference binds the project, location, cluster ID, cluster certificate, namespace UID, RuntimeClass UID and Job UID. Status distinguishes running, stopped and missing resources; pending startup and terminating resources return typed diagnostics. Exec and terminate reject ownership or identity changes. Foreground termination uses a UID precondition and waits up to 30 seconds for Job removal; a timeout reports pending cleanup, not success.
+
+Bounded exec accepts a literal command and at most 32 arguments of 2 KiB each, a timeout up to 30 seconds, and up to 16 KiB of combined stdout/stderr. Serialized command input is limited to 128 KiB. It returns the exit code, elapsed time, timeout and truncation flags. Commands run in `/workspace`; shell expansion only occurs when you explicitly execute a shell. The sandbox helper kills the command's process group on completion or timeout. The provider waits up to 45 seconds for readiness and submits a command once over Kubernetes exec. Allow at least 110 seconds for the host RPC deadline, including cluster discovery and command execution.
+
+SSH, SCP, suspend/resume and local OCI-layout import are not supported or advertised. Shutdown closes only the provider process. No Google mutation, inference or command is automatically replayed; only read-only readiness and deletion polling repeats. After a transport failure, inspect the saved Job and session state before submitting work again.
+
+For embedded use, call `GoogleProvider::new(config, credentials)?.with_gke_config(GkeConfig::new(project, location, cluster, namespace)?)`. It implements both `InferenceBackend` and `SandboxBackend` without default features. Credentials supplied to `new` are reused for GKE operations.
