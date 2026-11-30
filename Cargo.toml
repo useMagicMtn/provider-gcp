@@ -1,6 +1,6 @@
 [package]
 name = "magicmtn-provider-google"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 publish = false
 description = "Provider for Google Cloud managed chat inference in MagicMtn"

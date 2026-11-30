@@ -335,8 +335,35 @@ fn chat_response(raw: Value) -> Result<InferenceResponse> {
     );
     Ok(InferenceResponse {
         model,
-        output: json!({"message":message,"usage":raw.get("usage").cloned().unwrap_or(json!({})),"finish_reason":choices[0]["finish_reason"]}),
+        output: json!({"message":message,"usage":chat_usage(&raw)?,"finish_reason":choices[0]["finish_reason"]}),
     })
+}
+
+// Google's OpenAI endpoint can report thinking separately from completion_tokens.
+// Normalize to the OpenAI convention without counting thinking twice.
+fn chat_usage(raw: &Value) -> Result<Value> {
+    let mut usage = raw.get("usage").cloned().unwrap_or(json!({}));
+    if let Some(reasoning) = usage["completion_tokens_details"]["reasoning_tokens"].as_u64() {
+        let input = usage["prompt_tokens"]
+            .as_u64()
+            .context("input usage missing")?;
+        let output = usage["completion_tokens"]
+            .as_u64()
+            .context("output usage missing")?;
+        let total = usage["total_tokens"]
+            .as_u64()
+            .context("total usage missing")?;
+        let base = input.checked_add(output).context("usage overflow")?;
+        if base != total {
+            ensure!(
+                base.checked_add(reasoning) == Some(total),
+                "inconsistent Google usage"
+            );
+            usage["completion_tokens"] =
+                json!(output.checked_add(reasoning).context("usage overflow")?);
+        }
+    }
+    Ok(usage)
 }
 
 #[cfg(test)]

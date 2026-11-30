@@ -458,3 +458,15 @@ fn nonstandard_http_status_cannot_invalidate_diagnostics() {
     assert_eq!(failure.diagnostics.reason, "http_rejected");
     assert_eq!(failure.diagnostics.upstream_status, None);
 }
+
+#[test]
+fn thinking_usage_is_counted_once_for_host_accounting() {
+    for completion in [10, 111] {
+        let raw = json!({"usage":{"prompt_tokens":14,"completion_tokens":completion,"completion_tokens_details":{"reasoning_tokens":101},"total_tokens":125,"extra_properties":{"google":{"traffic_type":"ON_DEMAND"}}}});
+        let usage = chat_usage(&raw).unwrap();
+        assert_eq!(usage["completion_tokens"], 111);
+        assert_eq!(usage["total_tokens"], 125);
+        assert_eq!(usage["extra_properties"], raw["usage"]["extra_properties"]);
+    }
+    assert!(chat_usage(&json!({"usage":{"prompt_tokens":14,"completion_tokens":10,"completion_tokens_details":{"reasoning_tokens":101},"total_tokens":999}})).is_err());
+}
