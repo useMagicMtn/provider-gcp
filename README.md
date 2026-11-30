@@ -7,7 +7,7 @@
 
 # Provider for Google Cloud
 
-MagicMtn provider for Google Cloud. It currently implements managed, non-streaming text chat through the OpenAI-compatible endpoint of Google's Agent Platform (Vertex AI), including function tools, token usage, and finish reasons. Google tool-call metadata, including thought signatures, is preserved across turns.
+MagicMtn provider for Google Cloud. It implements managed, non-streaming text chat through the OpenAI-compatible endpoint of Google's Agent Platform (Vertex AI), including function tools, token usage, and finish reasons. Google tool-call metadata, including thought signatures, is preserved across turns. It also runs isolated, bounded sandbox commands in GKE microVMs using existing clusters and immutable OCI images.
 
 The native Rust executable uses Application Default Credentials and needs no Python or `gcloud` at runtime. Its protocol identity is `google`; it supports diagnostic protocol v5 and legacy v1.
 
@@ -21,7 +21,7 @@ export GOOGLE_CLOUD_PROJECT=your-project-id
 export GOOGLE_CLOUD_LOCATION=global
 ```
 
-Use task `chat` with provider `google`, a publisher-qualified model name such as `google/YOUR_MODEL_ID`, and a null model version. See the [usage guide](USAGE.md) for permissions, configuration, inference parameters, library embedding, and recovery guidance.
+Use task `chat` with provider `google`, a publisher-qualified model name such as `google/YOUR_MODEL_ID`, and a null model version. For sandbox setup and lifecycle operations, follow [GKE microVM sandboxes](USAGE.md#gke-microvm-sandboxes). See the [usage guide](USAGE.md) for permissions, configuration, inference parameters, library embedding, and recovery guidance.
 
 ## Development
 

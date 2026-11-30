@@ -17,11 +17,12 @@ cargo test --locked
 cargo test --locked --lib --no-default-features
 cargo clippy --locked --all-targets -- -D warnings
 cargo check --locked --lib --no-default-features
+python3 -m unittest discover -s tests -p 'test_*.py'
 ```
 
-Tests use loopback HTTP, fake credentials, and credential-free RPC. They cover routing, ADC header renewal, chat and tool normalization, Google thought signatures, safe failure diagnostics, response limits, persistent dispatch, and protocol v1/v5 compatibility. They allocate no Google resources.
+Tests use loopback HTTP, fake credentials, and credential-free RPC. They cover routing, ADC header renewal, chat and tool normalization, Google thought signatures, safe failure diagnostics, response limits, persistent dispatch, and protocol v1/v5 compatibility. They also cover GKE Job ownership and lifetime, namespace/network policy checks, mutation failure reconciliation, and native Kubernetes WebSocket exec. Python tests execute the bounded sandbox helper locally, including timeout and process cleanup. They allocate no Google resources.
 
-For live verification, configure ADC as described in the [usage guide](USAGE.md), then test ordinary chat and a function-tool round trip through your SDK host. Record sanitized results separately from local checks.
+For live verification, configure ADC as described in the [usage guide](USAGE.md), then test ordinary chat and a function-tool round trip through your SDK host. For sandbox validation, use a dedicated, configured GKE microVM cluster to prepare Canonical, create a short-lived sandbox, run a bounded command, check status and confirm Job/Pod deletion. Record sanitized results separately from local checks.
 
 ## Packaging
 
