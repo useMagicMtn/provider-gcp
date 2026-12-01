@@ -65,6 +65,7 @@ fn persistent_discovery_failures_and_shutdown_support_legacy_and_diagnostic_prot
                 inference,
                 invalid,
                 json!({"name":"describe"}),
+                json!({"name":"inference_models_list"}),
                 json!({"name":"shutdown"}),
             ],
         );
@@ -82,9 +83,12 @@ fn persistent_discovery_failures_and_shutdown_support_legacy_and_diagnostic_prot
             assert_eq!(manifest.capabilities.inference_tasks, vec!["chat"]);
             assert_eq!(manifest.capabilities.sandbox_operations.len(), 6);
             assert!(manifest.credential.is_none());
+            assert!(manifest.capabilities.inference_model_discovery);
+            assert!(manifest.capabilities.inference_models.is_empty());
         }
         for (index, reason, message) in [
             (2, "project_missing", "GOOGLE_CLOUD_PROJECT is required"),
+            (5, "project_missing", "GOOGLE_CLOUD_PROJECT is required"),
             (
                 3,
                 "request_invalid",
@@ -120,7 +124,7 @@ fn persistent_discovery_failures_and_shutdown_support_legacy_and_diagnostic_prot
         } else {
             assert_eq!(wire["outcome"]["error"]["code"], "invalid_request");
         }
-        let wire = serde_json::to_value(&responses[5]).unwrap();
+        let wire = serde_json::to_value(&responses[6]).unwrap();
         assert_eq!(wire["outcome"]["ok"]["kind"], "done");
     }
 }

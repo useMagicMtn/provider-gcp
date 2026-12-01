@@ -472,3 +472,80 @@ fn thinking_usage_is_counted_once_for_host_accounting() {
     }
     assert!(chat_usage(&json!({"usage":{"prompt_tokens":14,"completion_tokens":10,"completion_tokens_details":{"reasoning_tokens":101},"total_tokens":999}})).is_err());
 }
+
+#[tokio::test]
+async fn catalog_paginates_with_adc_and_only_returns_text_chat_routes() {
+    use axum::{extract::Query, routing::get};
+    use std::collections::HashMap;
+    let pages = Arc::new(AtomicUsize::new(0));
+    let calls = pages.clone();
+    let app = Router::new().route("/v1beta1/publishers/google/models", get(move |headers:HeaderMap, Query(query):Query<HashMap<String,String>>| {
+        let index=calls.fetch_add(1,Ordering::SeqCst);
+        async move {
+            assert_eq!(headers["authorization"],format!("Bearer test-token-{}",index+1));
+            assert_eq!(headers["x-goog-user-project"],"quota-project");
+            assert_eq!(query["pageSize"],"100");
+            if index==0 {
+                assert!(!query.contains_key("pageToken"));
+                Json(json!({"publisherModels":[
+                    {"name":"publishers/google/models/gemini-synthetic-chat","displayName":"Synthetic chat","inputTokenLimit":32768,"outputTokenLimit":4096},
+                    {"name":"publishers/google/models/gemini-synthetic-image"},
+                    {"name":"publishers/google/models/text-embedding-synthetic"},
+                    {"name":"publishers/google/models/gemini-synthetic-retired","launchStage":"DEPRECATED"}
+                ],"nextPageToken":"page & two"}))
+            } else {
+                assert_eq!(query["pageToken"],"page & two");
+                Json(json!({"publisherModels":[{"name":"publishers/google/models/gemini-synthetic-other"}]}))
+            }
+        }
+    }));
+    let (provider, credentials, task) = mock(app).await;
+    let models = provider.list_models().await.unwrap();
+    assert_eq!(
+        models
+            .iter()
+            .map(|m| m.model.id.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "google/gemini-synthetic-chat",
+            "google/gemini-synthetic-other"
+        ]
+    );
+    assert_eq!(models[0].model.context_window, 32768);
+    assert_eq!(models[0].model.max_tokens, 4096);
+    assert!(models.iter().all(|m| !m.deployment_required));
+    assert_eq!(pages.load(Ordering::SeqCst), 2);
+    assert_eq!(credentials.load(Ordering::SeqCst), 2);
+    task.abort();
+}
+
+#[tokio::test]
+async fn catalog_rejects_incomplete_duplicate_and_invalid_snapshots() {
+    use axum::routing::get;
+    for page in [
+        json!({"publisherModels":{}}),
+        json!({"publisherModels":[{"name":"publishers/google/models/gemini-synthetic","inputTokenLimit":0}]}),
+        json!({"publisherModels":[{"name":"publishers/google/models/gemini-synthetic"},{"name":"publishers/google/models/gemini-synthetic"}]}),
+        json!({"publisherModels":[],"nextPageToken":"repeated"}),
+    ] {
+        let app = Router::new().route(
+            "/v1beta1/publishers/google/models",
+            get(move || {
+                let page = page.clone();
+                async { Json(page) }
+            }),
+        );
+        let (provider, _, task) = mock(app).await;
+        assert!(provider.list_models().await.is_err());
+        task.abort();
+    }
+    let app = Router::new().route(
+        "/v1beta1/publishers/google/models",
+        get(|| async { (StatusCode::FORBIDDEN, "private-credential") }),
+    );
+    let (provider, credentials, task) = mock(app).await;
+    let error = provider.list_models().await.unwrap_err();
+    assert!(!error.to_string().contains("private-credential"));
+    assert_eq!(credentials.load(Ordering::SeqCst), 1);
+    task.abort();
+}

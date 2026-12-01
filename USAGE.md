@@ -65,7 +65,7 @@ Requests have a 300-second timeout, redirects are disabled, and inference is nev
 
 ## Embed the provider
 
-Library consumers can disable default features and construct `GoogleProvider::new(config, credentials)` with a `GoogleConfig` and `google_cloud_auth::credentials::Credentials`. `GoogleProvider::from_env()` loads configuration and ADC on the first valid inference request. Discovery and shutdown work without credentials or network access.
+Library consumers can disable default features and construct `GoogleProvider::new(config, credentials)` with a `GoogleConfig` and `google_cloud_auth::credentials::Credentials`. `GoogleProvider::from_env()` loads configuration and ADC on the first runtime catalog or valid inference request. Provider inspection (`describe`) and shutdown work without credentials or network access.
 
 ## GKE microVM sandboxes
 
@@ -119,3 +119,9 @@ Bounded exec accepts a literal command and at most 32 arguments of 2 KiB each, a
 SSH, SCP, suspend/resume and local OCI-layout import are not supported or advertised. Shutdown closes only the provider process. No Google mutation, inference or command is automatically replayed; only read-only readiness and deletion polling repeats. After a transport failure, inspect the saved Job and session state before submitting work again.
 
 For embedded use, call `GoogleProvider::new(config, credentials)?.with_gke_config(GkeConfig::new(project, location, cluster, namespace)?)`. It implements both `InferenceBackend` and `SandboxBackend` without default features. Credentials supplied to `new` are reused for GKE operations.
+
+## Model discovery and refresh
+
+Runtime discovery uses the configured Google region and Application Default Credentials to list Google publisher models. It returns Gemini text-chat routes as `google/<model-id>`, filters image, audio, live, embedding, and deprecated entries, and follows bounded pagination. Token limits come from catalog metadata when supplied; entries without limits use a conservative 4,096-token context budget and 1,024-token output budget. Discovery only reads catalog metadata and creates no endpoints or inference requests.
+
+MagicMtn caches the returned catalog per provider connection and refreshes it when the provider or connection changes. After changing model availability externally, request an explicit refresh with `POST /v1/provider-connections/{connection-id}/models/refresh` on your MagicMtn control plane, or `POST /v1/pi/catalog/refresh` on the local service. SDK hosts call `InferenceBackend::list_models()` or the `inference_models_list` RPC operation. Provider inspection with `describe` remains offline and credential-free.
