@@ -9,6 +9,7 @@ use std::{sync::Arc, time::Duration};
 use tokio::sync::OnceCell;
 use url::Url;
 
+mod catalog;
 mod error;
 mod sandbox;
 use error::{failure, invalid_request};
@@ -95,6 +96,16 @@ impl Runtime {
     }
 
     async fn post(&self, body: Value) -> Result<Value> {
+        self.request(reqwest::Method::POST, self.endpoint.clone(), Some(body))
+            .await
+    }
+
+    async fn request(
+        &self,
+        method: reqwest::Method,
+        url: Url,
+        body: Option<Value>,
+    ) -> Result<Value> {
         // Request headers each time; Google's credential implementation caches and refreshes tokens.
         let headers = match self.credentials.headers(http::Extensions::new()).await {
             Ok(CacheableResource::New { data, .. }) => data,
@@ -104,14 +115,13 @@ impl Runtime {
             Err(_) => return Err(error::credentials_error("credential_refresh_failed")),
         };
         // No replay of inference requests, including 401, 429, and 5xx responses.
-        let mut response = self
-            .client
-            .post(self.endpoint.clone())
-            .headers(headers)
-            .json(&body)
-            .send()
-            .await
-            .map_err(error::transport_error)?;
+        let mut request = self.client.request(method, url).headers(headers);
+        if let Some(body) = body {
+            request = request.json(&body);
+        } else {
+            request = request.timeout(Duration::from_secs(15));
+        }
+        let mut response = request.send().await.map_err(error::transport_error)?;
         if !response.status().is_success() {
             return Err(error::http_error(response.status(), response.headers()));
         }
@@ -181,6 +191,14 @@ impl GoogleProvider {
 }
 
 impl InferenceBackend for GoogleProvider {
+    fn list_models(&self) -> BoxFuture<'_, Vec<magicmtn_sdk::plugin::DiscoveredModel>> {
+        Box::pin(async move {
+            tokio::time::timeout(std::time::Duration::from_secs(25), self.discover_models())
+                .await
+                .map_err(|_| catalog::invalid_catalog("catalog_timeout"))?
+        })
+    }
+
     fn infer<'a>(&'a self, request: &'a InferenceRequest) -> BoxFuture<'a, InferenceResponse> {
         Box::pin(self.infer_inner(request))
     }
