@@ -81,7 +81,14 @@ fn persistent_discovery_failures_and_shutdown_support_legacy_and_diagnostic_prot
             );
             assert_eq!(manifest.provider_version, env!("CARGO_PKG_VERSION"));
             assert_eq!(manifest.capabilities.inference_tasks, vec!["chat"]);
-            assert_eq!(manifest.capabilities.sandbox_operations.len(), 6);
+            assert_eq!(
+                manifest.capabilities.sandbox_operations.len(),
+                if cfg!(feature = "inference-only") {
+                    0
+                } else {
+                    6
+                }
+            );
             assert!(manifest.credential.is_none());
             assert!(manifest.capabilities.inference_model_discovery);
             assert!(manifest.capabilities.inference_models.is_empty());
@@ -116,7 +123,12 @@ fn persistent_discovery_failures_and_shutdown_support_legacy_and_diagnostic_prot
             }
         }
         let wire = serde_json::to_value(&responses[1]).unwrap();
-        if version == 5 {
+        if cfg!(feature = "inference-only") {
+            let code = wire["outcome"]["error"]["code"]
+                .as_str()
+                .or_else(|| wire["outcome"]["failure"]["error"]["code"].as_str());
+            assert_eq!(code, Some("unsupported_operation"));
+        } else if version == 5 {
             assert_eq!(
                 wire["outcome"]["failure"]["diagnostics"]["reason"],
                 "sandbox_template_invalid"
@@ -130,6 +142,7 @@ fn persistent_discovery_failures_and_shutdown_support_legacy_and_diagnostic_prot
 }
 
 #[test]
+#[cfg(not(feature = "inference-only"))]
 fn valid_sandbox_request_reaches_gke_configuration_without_affecting_discovery() {
     for version in [1, 5] {
         let responses = rpc(

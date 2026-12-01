@@ -17,14 +17,16 @@ use tokio::time::timeout;
 pub fn capabilities() -> Capabilities {
     let mut capabilities = Capabilities::inference(vec!["chat".into()]);
     capabilities.inference_model_discovery = true;
-    capabilities.sandbox_operations = vec![
-        SandboxOperation::PrepareImage,
-        SandboxOperation::Create,
-        SandboxOperation::Status,
-        SandboxOperation::Terminate,
-        SandboxOperation::Exec,
-        SandboxOperation::ExecBounded,
-    ];
+    if !cfg!(feature = "inference-only") {
+        capabilities.sandbox_operations = vec![
+            SandboxOperation::PrepareImage,
+            SandboxOperation::Create,
+            SandboxOperation::Status,
+            SandboxOperation::Terminate,
+            SandboxOperation::Exec,
+            SandboxOperation::ExecBounded,
+        ];
+    }
     capabilities
 }
 

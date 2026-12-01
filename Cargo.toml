@@ -17,6 +17,7 @@ required-features = ["plugin"]
 
 [features]
 default = ["plugin"]
+inference-only = []
 plugin = ["dep:magicmtn-provider-framework", "tokio/macros", "tokio/rt"]
 
 [dependencies]
