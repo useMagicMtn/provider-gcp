@@ -126,10 +126,10 @@ impl Runtime {
             return Err(error::http_error(response.status(), response.headers()));
         }
         // Bound buffering even when Content-Length is missing or dishonest.
-        const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+        let message_limit = magicmtn_sdk::plugin::rpc::MessageLimit::from_env()?.bytes();
         let mut bytes = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(error::transport_error)? {
-            if chunk.len() > MAX_RESPONSE_BYTES - bytes.len() {
+            if bytes.len().saturating_add(chunk.len()) as u64 > message_limit {
                 return Err(error::response_error("response_too_large"));
             }
             bytes.extend_from_slice(&chunk);

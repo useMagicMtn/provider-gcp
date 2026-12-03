@@ -326,7 +326,10 @@ async fn malformed_and_oversized_responses_have_safe_diagnostics() {
             json!({"model":"secret","choices":[]}).to_string(),
             "response_contract_invalid",
         ),
-        ("s".repeat(16 * 1024 * 1024 + 1), "response_too_large"),
+        (
+            "s".repeat(magicmtn_sdk::plugin::rpc::DEFAULT_MAX_MESSAGE_BYTES as usize + 1),
+            "response_too_large",
+        ),
     ] {
         let app = Router::new().route(PATH, post(move || async move { body }));
         let (provider, count, server) = mock(app).await;
