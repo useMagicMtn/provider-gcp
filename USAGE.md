@@ -61,7 +61,7 @@ Use a MagicMtn SDK host with credential-free protocol v5 support to receive type
 
 Authentication failures identify ADC loading or refresh problems. HTTP failures distinguish invalid requests, authentication, permissions, missing models, capacity or quota exhaustion, service failures, timeouts, and rejected redirects. For Google's status meanings, see [API errors](https://docs.cloud.google.com/gemini-enterprise-agent-platform/reference/models/api-errors).
 
-Requests have a 300-second timeout, redirects are disabled, and inference is never automatically replayed. Failures are marked non-retryable to avoid replaying work with an uncertain outcome; inspect the recovery action and completion state before submitting again. Successful response bodies are limited to 16 MiB. Upstream error bodies, credential errors, tokens, prompts, and endpoint URLs are not forwarded in diagnostics.
+Requests have a 300-second timeout, redirects are disabled, and inference is never automatically replayed. Failures are marked non-retryable to avoid replaying work with an uncertain outcome; inspect the recovery action and completion state before submitting again. Successful response bodies use the SDK host's configured message budget. Set `[defaults.transport]` or `[provider.google.transport]` with `max_message_bytes` in the server's `magicmtn.toml`, then restart the server. The shared default is 64 MiB; model context windows remain separate token limits. Upstream error bodies, credential errors, tokens, prompts, and endpoint URLs are not forwarded in diagnostics.
 
 ## Embed the provider
 
@@ -125,3 +125,5 @@ For embedded use, call `GoogleProvider::new(config, credentials)?.with_gke_confi
 Runtime discovery uses the configured Google region and Application Default Credentials to list Google publisher models. It returns Gemini text-chat routes as `google/<model-id>`, filters image, audio, live, embedding, and deprecated entries, and follows bounded pagination. Token limits come from catalog metadata when supplied; entries without limits use a conservative 4,096-token context budget and 1,024-token output budget. Discovery only reads catalog metadata and creates no endpoints or inference requests.
 
 MagicMtn caches the returned catalog per provider connection and refreshes it when the provider or connection changes. After changing model availability externally, request an explicit refresh with `POST /v1/provider-connections/{connection-id}/models/refresh` on your MagicMtn control plane, or `POST /v1/pi/catalog/refresh` on the local service. SDK hosts call `InferenceBackend::list_models()` or the `inference_models_list` RPC operation. Provider inspection with `describe` remains offline and credential-free.
+
+Build with `cargo build --release --features inference-only` to expose chat and model discovery operations through the executable. The default build exposes inference and GKE sandbox operations.
