@@ -7,32 +7,52 @@
 
 # Provider for Google Cloud
 
-MagicMtn provider for Google Cloud. It implements managed, non-streaming text chat through the OpenAI-compatible endpoint of Google's Agent Platform (Vertex AI), including function tools, token usage, and finish reasons. Google tool-call metadata, including thought signatures, is preserved across turns. It also runs isolated, bounded sandbox commands in GKE microVMs using existing clusters and immutable OCI images.
+Use Google Cloud for chat, function tools, and isolated GKE microVM sandboxes in MagicMtn.
 
-The native Rust executable uses Application Default Credentials and needs no Python or `gcloud` at runtime. Its protocol identity is `google`; it supports diagnostic protocol v5 and legacy v1.
+## Install
 
-## Configuration and usage
-
-Configure ADC and project routing on the machine running your MagicMtn SDK host:
+Install the provider package on your MagicMtn host:
 
 ```sh
-gcloud auth application-default login
-export GOOGLE_CLOUD_PROJECT=your-project-id
-export GOOGLE_CLOUD_LOCATION=global
+magic provider install --file ./google-provider.tar.gz
 ```
 
-Use task `chat` with provider `google`, a publisher-qualified model name such as `google/YOUR_MODEL_ID`, and a null model version. For sandbox setup and lifecycle operations, follow [GKE microVM sandboxes](USAGE.md#gke-microvm-sandboxes). See the [usage guide](USAGE.md) for permissions, configuration, inference parameters, library embedding, and recovery guidance.
+## Configure
 
-## Development
-
-Use Rust with edition 2024 support and a sibling `magicmtn` checkout containing the Rust SDK:
+With your MagicMtn server running, configure a project using the host's Google workload identity:
 
 ```sh
-cp .cargo/config.toml.example .cargo/config.toml
-cargo build --locked
-cargo test --locked
+magic provider configure google --option project=your-project-id
+magic provider verify google
 ```
 
-Adjust the ignored Cargo config for your checkout layout. Tests use local mock HTTP and fake credentials; they make no Google Cloud calls.
+The inference location defaults to `global`. Set a different location with `--option location=us-central1`.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for SDK setup, checks, and native packaging.
+To use a Google credential JSON file, configure it through the credential broker:
+
+```sh
+magic provider configure google \
+  --secret-file ./google-credentials.json \
+  --option project=your-project-id
+```
+
+MagicMtn saves the credentials and supplies them to the provider. Tokens refresh automatically and stay outside agent sandboxes.
+
+For an existing GKE microVM cluster, add its settings:
+
+```sh
+magic provider configure google \
+  --option project=your-project-id \
+  --option gke_location=us-central1 \
+  --option gke_cluster=your-cluster
+```
+
+See [USAGE.md](USAGE.md) for local ADC login, permissions, and GKE prerequisites.
+
+## Use
+
+Select provider `google` and a publisher-qualified model name such as `google/YOUR_MODEL_ID` for chat and function tools. For sandboxes, use an existing GKE microVM cluster and an immutable container image.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for source builds, tests, library integration, and packaging.

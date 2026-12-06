@@ -167,3 +167,170 @@ fn valid_sandbox_request_reaches_gke_configuration_without_affecting_discovery()
         assert!(matches!(responses[1].outcome, Outcome::Ok(_)));
     }
 }
+
+fn broker(credential: Value, operations: Vec<Value>) -> Vec<Response> {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_magicmtn-provider-google"));
+    for key in [
+        "PROJECT",
+        "LOCATION",
+        "GKE_LOCATION",
+        "GKE_CLUSTER",
+        "GKE_NAMESPACE",
+        "ADC_FILE",
+        "PROJECT_NUMBER",
+    ] {
+        command.env_remove(format!("MAGICMTN_GOOGLE_{key}"));
+    }
+    let mut child = command
+        .env("GOOGLE_CLOUD_PROJECT", "ambient-project-must-not-be-used")
+        .env(
+            "GOOGLE_APPLICATION_CREDENTIALS",
+            "/nonexistent/secret-adc.json",
+        )
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    writeln!(input,"{}",json!({"id":1,"protocol_version":4,"provider":"google","credential":credential,"verify_account":false})).unwrap();
+    for (index, operation) in operations.into_iter().enumerate() {
+        writeln!(
+            input,
+            "{}",
+            json!({"id":index+2,"protocol_version":4,"provider":"google","operation":operation})
+        )
+        .unwrap();
+    }
+    drop(input);
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stderr.is_empty());
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(!text.contains("secret-adc"));
+    assert!(!text.contains("fixture-secret"));
+    text.lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+#[test]
+fn broker_discovery_declares_optional_credentials_and_explicit_project_setup() {
+    let responses = broker(Value::Null, vec![]);
+    let Outcome::Ok(magicmtn_sdk::plugin::Value::Description(manifest)) = &responses[0].outcome
+    else {
+        panic!("manifest")
+    };
+    assert_eq!(manifest.provider_version, env!("CARGO_PKG_VERSION"));
+    assert!(manifest.credential.as_ref().unwrap().fields.is_empty());
+    let options = &manifest.capabilities.setup.as_ref().unwrap().options;
+    assert_eq!(options["location"].default.as_deref(), Some("global"));
+    assert!(options.contains_key("project"));
+    assert!(options.contains_key("gke_cluster"));
+}
+
+#[test]
+fn keyless_and_supplied_broker_credentials_use_setup_without_ambient_routing() {
+    for credentials in [
+        json!({}),
+        json!({"type":"authorized_user","client_id":"fixture","client_secret":"fixture-secret","refresh_token":"fixture-secret"}),
+    ] {
+        let responses = broker(
+            credentials,
+            vec![
+                json!({"name":"provider_configure","arguments":{"options":{"unknown":"value"}}}),
+                json!({"name":"provider_configure","arguments":{"options":{"project":"https://invalid.test"}}}),
+                json!({"name":"infer","arguments":{"request":{"task":"chat","model":{"provider":"google","model":"google/test","parameters":{}},"input":{"messages":[{"role":"user","content":"Hello"}]}}}}),
+                json!({"name":"inference_models_list"}),
+                json!({"name":"describe"}),
+                json!({"name":"shutdown"}),
+            ],
+        );
+        assert_eq!(responses.len(), 7);
+        for index in [1, 2, 3, 4] {
+            let Outcome::Failure(failure) = &responses[index].outcome else {
+                panic!("typed configuration failure")
+            };
+            failure.validate().unwrap();
+            assert_eq!(failure.diagnostics.reason, "configuration_invalid");
+        }
+        assert!(matches!(responses[5].outcome, Outcome::Ok(_)));
+    }
+    let responses = broker(json!({"type":"api_key","api_key":"fixture-secret"}), vec![]);
+    assert!(matches!(responses[0].outcome, Outcome::Failure(_)));
+}
+
+#[tokio::test]
+async fn sdk_host_starts_broker_with_saved_routing_and_optional_credentials() {
+    use magicmtn_provider_framework::host::{
+        CredentialRef, Installed, Package, PreparedCredential, ProcessEnvironment, Registry,
+        Release,
+    };
+    use magicmtn_sdk::plugin::{CredentialValues, Operation};
+    use sha2::{Digest, Sha256};
+    use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
+
+    let executable = PathBuf::from(env!("CARGO_BIN_EXE_magicmtn-provider-google"));
+    let responses = broker(Value::Null, vec![]);
+    let Outcome::Ok(magicmtn_sdk::plugin::Value::Description(manifest)) = &responses[0].outcome
+    else {
+        panic!("manifest")
+    };
+    let installed = Installed {
+        package: Package {
+            name: "google".into(),
+            version: env!("CARGO_PKG_VERSION").into(),
+            protocol_version: 4,
+            os: std::env::consts::OS.into(),
+            arch: std::env::consts::ARCH.into(),
+            sha256: Sha256::digest(std::fs::read(&executable).unwrap())
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect(),
+            runtime: None,
+        },
+        manifest: manifest.clone(),
+        active: true,
+    };
+    let pin = installed.pin();
+    let registry = Registry::from_releases(vec![Release {
+        installed,
+        executable: Some(executable),
+        configuration_keys: vec!["MAGICMTN_GOOGLE_PROJECT".into()],
+        runtime_environment: BTreeMap::new(),
+    }])
+    .unwrap();
+    let environment = ProcessEnvironment {
+        values: [("MAGICMTN_GOOGLE_PROJECT".into(), "test-project".into())].into(),
+    };
+    for (index, values) in [
+        CredentialValues(BTreeMap::new()),
+        CredentialValues([("GOOGLE_CREDENTIALS_JSON".into(), json!({"type":"authorized_user","client_id":"fixture","client_secret":"fixture-secret","refresh_token":"fixture-secret"}).to_string())].into()),
+    ].into_iter().enumerate() {
+        // Invalid setup must fail locally, before loading or refreshing credentials.
+        assert!(registry.configure_credential(&pin, &environment, &values, &[("unknown".into(), "value".into())].into()).await.is_err());
+        let key = CredentialRef {
+            organization: "test-org".into(),
+            connection: format!("connection-{index}"),
+            provider: "google".into(),
+            reference: format!("credential-{index}"),
+        };
+        let update = registry.begin_credential_update(key.clone()).unwrap();
+        registry.publish_credential(update, PreparedCredential {
+            version: "fixture-version".into(),
+            account: "projects/123".into(),
+            values: Arc::new(values),
+            expires_at: None,
+        }).unwrap();
+        let admission = registry.admit_credential(&key, &pin).unwrap();
+        let client = registry.prepared_client(admission, "test-scope", &environment.values).await.unwrap();
+        assert_eq!(client.manifest, *manifest);
+        assert!(matches!(client.call(Operation::Describe, Duration::from_secs(5)).await.unwrap(), magicmtn_sdk::plugin::Value::Description(_)));
+        client.shutdown().await;
+    }
+    registry.shutdown().await;
+}

@@ -1,6 +1,6 @@
 [package]
 name = "magicmtn-provider-google"
-version = "0.4.2"
+version = "0.5.0"
 edition = "2024"
 publish = false
 description = "Google Cloud inference and GKE microVM sandboxes for MagicMtn"
@@ -8,7 +8,7 @@ readme = "README.md"
 include = ["src/**/*.rs", "src/**/*.py", "tests/*.rs", "tests/*.py", "examples/**", "Cargo.toml", "Cargo.lock", "README.md", "CONTRIBUTING.md", "AGENTS.md", ".cargo/config.toml.example", "package.sh", "SDK_REVISION", "USAGE.md"]
 
 [package.metadata.magicmtn]
-protocol-version = 5
+protocol-version = 4
 
 [[bin]]
 name = "magicmtn-provider-google"
@@ -38,5 +38,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
 
 [dev-dependencies]
+tempfile = "3"
+magicmtn-provider-framework = { version = "0.1.0", features = ["host"] }
 axum = { version = "0.7", features = ["ws"] }
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
