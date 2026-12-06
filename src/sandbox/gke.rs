@@ -2,6 +2,7 @@
 use crate::error;
 use anyhow::Result;
 use futures_util::{SinkExt, StreamExt};
+use magicmtn_sdk::computer::ComputerAllocation;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
@@ -47,6 +48,7 @@ pub(super) fn failure(reason: &str, message: &str) -> anyhow::Error {
         "gke_configuration_missing"
         | "gke_configuration_invalid"
         | "sandbox_template_invalid"
+        | "sandbox_allocation_invalid"
         | "sandbox_ttl_invalid"
         | "sandbox_image_invalid"
         | "sandbox_exec_invalid"
@@ -186,6 +188,8 @@ pub(super) struct Reference {
     image: String,
     session: String,
     ttl: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    allocation: Option<ComputerAllocation>,
 }
 impl Reference {
     fn decode(sandbox: &ProviderSandbox, config: &GkeConfig) -> Result<Self> {
@@ -195,7 +199,10 @@ impl Reference {
                 return None;
             }
             let r: Self = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(encoded).ok()?).ok()?;
-            (digest_image(&r.image)
+            (r.allocation
+                .as_ref()
+                .is_none_or(|a| super::backend::offering(a).is_ok())
+                && digest_image(&r.image)
                 && uid(&r.session)
                 && (1..=MAX_TTL).contains(&r.ttl)
                 && r.job == format!("magicmtn-{}", r.session.replace('-', ""))
@@ -540,18 +547,28 @@ impl Gke {
                 && job["metadata"]["labels"]["magicmtn.ai/provider"] == OWNER
                 && job["metadata"]["uid"].as_str().is_some_and(uid)
                 && job["spec"]["template"]["spec"]["runtimeClassName"] == RUNTIME
-                && isolated_spec(&job["spec"]["template"]["spec"])
-                && r.is_none_or(|r| {
-                    job["metadata"]["uid"] == r.uid
-                        && job["metadata"]["name"] == r.job
-                        && subset(
-                            &job_spec(&r.namespace, &r.job, &r.image, &r.session, r.ttl),
-                            job,
-                        )
-                }),
+                && isolated_spec(&job["spec"]["template"]["spec"]),
             "sandbox_ownership_invalid",
             "GKE Job ownership, UID or microVM isolation does not match the saved sandbox",
-        )
+        )?;
+        if let Some(r) = r {
+            let expected = job_spec(
+                &r.namespace,
+                &r.job,
+                &r.image,
+                &r.session,
+                r.ttl,
+                r.allocation.as_ref(),
+            )?;
+            require(
+                job["metadata"]["uid"] == r.uid
+                    && job["metadata"]["name"] == r.job
+                    && subset(&expected, job),
+                "sandbox_ownership_invalid",
+                "GKE Job identity or resources differ from the saved sandbox",
+            )?;
+        }
+        Ok(())
     }
     pub(super) async fn create(
         &self,
@@ -559,8 +576,24 @@ impl Gke {
         session: &str,
         ttl: u32,
     ) -> Result<ProviderSandbox> {
+        self.create_computer(image, session, ttl, None).await
+    }
+    pub(super) async fn create_computer(
+        &self,
+        image: &str,
+        session: &str,
+        ttl: u32,
+        allocation: Option<&ComputerAllocation>,
+    ) -> Result<ProviderSandbox> {
         let job_name = format!("magicmtn-{}", session.replace('-', ""));
-        let desired = job_spec(&self.config.namespace, &job_name, image, session, ttl);
+        let desired = job_spec(
+            &self.config.namespace,
+            &job_name,
+            image,
+            session,
+            ttl,
+            allocation,
+        )?;
         let path = format!("{}/{}", self.jobs(), job_name);
         let job = match self.request(Method::GET, &path, None, true).await? {
             Some(job) => job,
@@ -603,14 +636,17 @@ impl Gke {
             image: image.into(),
             session: session.into(),
             ttl,
+            allocation: allocation.cloned(),
         };
+        let mut metadata = json!({"backend":"gke-microvm","image":image,"session":session,"runtime_class":RUNTIME});
+        if let Some(allocation) = allocation {
+            metadata["computer_allocation"] = json!(allocation);
+        }
         Ok(ProviderSandbox {
             provider_id: r.encode()?,
             status: Some("PENDING".into()),
             create_time_ms: None,
-            metadata: Some(
-                json!({"backend":"gke-microvm","image":image,"session":session,"runtime_class":RUNTIME}),
-            ),
+            metadata: Some(metadata),
         })
     }
     pub(super) async fn status(&self, r: &Reference) -> Result<SandboxState> {
@@ -695,8 +731,14 @@ impl Gke {
             pod["metadata"]["namespace"] == self.config.namespace
                 && pod["metadata"]["labels"]["magicmtn.ai/provider"] == OWNER
                 && subset(
-                    &job_spec(&r.namespace, &r.job, &r.image, &r.session, r.ttl)["spec"]["template"]
-                        ["spec"],
+                    &job_spec(
+                        &r.namespace,
+                        &r.job,
+                        &r.image,
+                        &r.session,
+                        r.ttl,
+                        r.allocation.as_ref(),
+                    )?["spec"]["template"]["spec"],
                     &pod["spec"],
                 )
                 && pod["spec"]["runtimeClassName"] == RUNTIME
@@ -818,9 +860,28 @@ fn finished(job: &Value) -> bool {
         })
     })
 }
-fn job_spec(namespace: &str, name: &str, image: &str, session: &str, ttl: u32) -> Value {
+fn job_spec(
+    namespace: &str,
+    name: &str,
+    image: &str,
+    session: &str,
+    ttl: u32,
+    allocation: Option<&ComputerAllocation>,
+) -> Result<Value> {
+    let resources = match allocation {
+        Some(allocation) => {
+            let shape = super::backend::offering(allocation)?;
+            let values = json!({"cpu":shape.vcpu.to_string(),"memory":format!("{}Gi",shape.ram_mib/1024),
+                "ephemeral-storage":format!("{}Gi",allocation.disk_gib)});
+            json!({"requests":values,"limits":values})
+        }
+        None => {
+            json!({"requests":{"cpu":"1","memory":"512Mi"},"limits":{"cpu":"1","memory":"512Mi"}})
+        }
+    };
     let labels = json!({"magicmtn.ai/provider":OWNER,"magicmtn.ai/session":session});
-    json!({"apiVersion":"batch/v1","kind":"Job","metadata":{"name":name,"namespace":namespace,"labels":labels},
+    Ok(
+        json!({"apiVersion":"batch/v1","kind":"Job","metadata":{"name":name,"namespace":namespace,"labels":labels},
         "spec":{"backoffLimit":0,"activeDeadlineSeconds":ttl,"ttlSecondsAfterFinished":300,"template":{"metadata":{"labels":labels},"spec":{
             "runtimeClassName":RUNTIME,"restartPolicy":"Never",
             "dnsPolicy":"None","dnsConfig":{"nameservers":["169.254.169.254"],"options":[{"name":"ndots","value":"1"}]},"automountServiceAccountToken":false,"enableServiceLinks":false,"terminationGracePeriodSeconds":5,
@@ -828,8 +889,9 @@ fn job_spec(namespace: &str, name: &str, image: &str, session: &str, ttl: u32) -
             "securityContext":{"runAsNonRoot":true,"runAsUser":10001,"runAsGroup":10001},
             "containers":[{"name":"sandbox","image":image,"imagePullPolicy":"IfNotPresent","workingDir":"/workspace",
                 "command":["python3","-c",include_str!("idle.py")],
-                "resources":{"requests":{"cpu":"1","memory":"512Mi"},"limits":{"cpu":"1","memory":"512Mi"}},
-                "securityContext":{"capabilities":{"drop":["ALL"]}}}]}}}})
+                "resources":resources,
+                "securityContext":{"capabilities":{"drop":["ALL"]}}}]}}}}),
+    )
 }
 fn network_policy() -> Value {
     // Kubernetes omits empty ingress arrays on reads; policyTypes still denies ingress.

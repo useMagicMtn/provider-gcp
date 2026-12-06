@@ -53,6 +53,30 @@ See [USAGE.md](USAGE.md) for local ADC login, permissions, and GKE prerequisites
 
 Select provider `google` and a publisher-qualified model name such as `google/YOUR_MODEL_ID` for chat and function tools. For sandboxes, use an existing GKE microVM cluster and an immutable container image.
 
+## Computer offerings
+
+GKE microVM sandboxes support these Linux configurations on your configured cluster.
+
+| vCPU | RAM   | Disk budget |
+| ---- | ----- | ----------- |
+| 1    | 1 GiB | 5–100 GiB   |
+| 2    | 4 GiB | 5–100 GiB   |
+| 2    | 8 GiB | 5–100 GiB   |
+| 4    | 8 GiB | 5–100 GiB   |
+
+MagicMtn selects within its 100 GiB disk ceiling. The selected CPU, RAM, and ephemeral disk budget become Kubernetes resource requests and limits. Scheduling depends on your microVM node capacity and namespace quotas. Disk usage includes writable container files and logs; exceeding the budget can cause eviction.
+
+With the standalone server running and the GKE settings configured, prepare Canonical and create a computer:
+
+```sh
+magic images prepare canonical --provider google
+sandbox_id=$(magic computer new --provider google --image canonical --vcpu 2 --ram 4 --disk 20)
+magic computer exec "$sandbox_id" -- /bin/echo hello
+magic computer terminate "$sandbox_id" --yes
+```
+
+Omit the resource flags to request Linux, 1 vCPU, 1 GiB RAM, and a 10 GiB disk budget. See [USAGE.md](USAGE.md#gke-microvm-sandboxes) for cluster and image requirements.
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for source builds, tests, library integration, and packaging.
