@@ -31,16 +31,27 @@ pub fn capabilities() -> Capabilities {
 }
 
 impl GoogleProvider {
+    pub(crate) async fn verify_gke(&self) -> Result<()> {
+        self.gke().await?;
+        Ok(())
+    }
+
     async fn gke(&self) -> Result<Gke> {
-        let config = self
-            .sandbox_config
-            .clone()
-            .map(Ok)
-            .unwrap_or_else(GkeConfig::from_env)?;
+        let config = if let Some(broker) = &self.broker {
+            broker.gke()?
+        } else {
+            self.sandbox_config
+                .clone()
+                .map(Ok)
+                .unwrap_or_else(GkeConfig::from_env)?
+        };
         // GKE requires email identity for RBAC; inference-only ADC uses a narrower scope set.
         let credentials = self
             .sandbox_credentials
             .get_or_try_init(|| async {
+                if let Some(broker) = &self.broker {
+                    return broker.credentials(true);
+                }
                 Builder::default()
                     .with_scopes([
                         "https://www.googleapis.com/auth/cloud-platform",

@@ -12,8 +12,10 @@ use url::Url;
 mod catalog;
 mod error;
 mod sandbox;
+mod setup;
 use error::{failure, invalid_request};
 pub use sandbox::{GkeConfig, capabilities};
+pub use setup::setup_spec;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -144,6 +146,7 @@ impl Runtime {
 pub struct GoogleProvider {
     runtime: Arc<OnceCell<Runtime>>,
     sandbox_config: Option<GkeConfig>,
+    broker: Option<Arc<setup::Broker>>,
     sandbox_credentials: Arc<OnceCell<Credentials>>,
 }
 
@@ -179,13 +182,21 @@ impl GoogleProvider {
         self
     }
 
+    async fn runtime(&self) -> Result<&Runtime> {
+        self.runtime
+            .get_or_try_init(|| async {
+                if let Some(broker) = &self.broker {
+                    Runtime::new(broker.config()?.endpoint()?, broker.credentials(false)?)
+                } else {
+                    Runtime::from_env()
+                }
+            })
+            .await
+    }
+
     async fn infer_inner(&self, request: &InferenceRequest) -> Result<InferenceResponse> {
         let body = chat_body(request)?;
-        let runtime = self
-            .runtime
-            .get_or_try_init(|| async { Runtime::from_env() })
-            .await?;
-        chat_response(runtime.post(body).await?)
+        chat_response(self.runtime().await?.post(body).await?)
             .map_err(|_| error::response_error("response_contract_invalid"))
     }
 }

@@ -1,5 +1,5 @@
 //! Discover publisher chat models through the configured Google region and ADC.
-use crate::{GoogleProvider, Runtime};
+use crate::GoogleProvider;
 use anyhow::Result;
 use magicmtn_sdk::plugin::{DiscoveredModel, InferenceModel};
 use serde_json::Value;
@@ -7,10 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 impl GoogleProvider {
     pub(crate) async fn discover_models(&self) -> Result<Vec<DiscoveredModel>> {
-        let runtime = self
-            .runtime
-            .get_or_try_init(|| async { Runtime::from_env() })
-            .await?;
+        let runtime = self.runtime().await?;
         let mut models = BTreeMap::new();
         let mut token: Option<String> = None;
         let mut seen = BTreeSet::new();

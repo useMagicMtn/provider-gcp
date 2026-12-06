@@ -1,28 +1,44 @@
 # Use the Google Cloud provider
 
-Run managed text chat and function tools from a standalone MagicMtn installation or SDK host. The provider uses host-side Application Default Credentials (ADC).
+Run managed text chat and function tools from a standalone MagicMtn installation or SDK host. Configure Google credentials through MagicMtn's credential broker or use host workload identity.
 
 ## Google Cloud configuration
 
 Enable the Vertex AI API (`aiplatform.googleapis.com`) in a billing-enabled project and give the calling principal inference access. Model access, quotas, and location availability must be configured for that project.
 
-For local ADC authentication:
+Configure the project through MagicMtn:
+
+```sh
+magic provider configure google --option project=your-project-id --option location=global
+magic provider verify google
+```
+
+Setup checks project access through the Resource Manager API and records its immutable project number. Grant the principal `resourcemanager.projects.get` as well as the inference permissions it needs. Verification checks the saved project and any configured GKE cluster without creating resources.
+
+### Authentication
+
+On a Google Cloud host, use the attached workload identity. For local development, sign in with ADC and select its existing file:
 
 ```sh
 gcloud auth application-default login
-export GOOGLE_CLOUD_PROJECT=your-project-id
-export GOOGLE_CLOUD_LOCATION=global
+magic provider configure google \
+  --option project=your-project-id \
+  --option adc_file="$HOME/.config/gcloud/application_default_credentials.json"
 ```
 
-Set these variables in the process running the provider and restart the host after configuration changes:
+The `adc_file` option also accepts an existing workload identity federation configuration on the provider host. Use an absolute path. MagicMtn stores the file reference as a connection setting; the file remains on that host.
 
-| Variable                         | Purpose                                                                  |
-| -------------------------------- | ------------------------------------------------------------------------ |
-| `GOOGLE_CLOUD_PROJECT`           | Required Google Cloud project for inference routing.                     |
-| `GOOGLE_CLOUD_LOCATION`          | Location; defaults to `global`.                                          |
-| `GOOGLE_APPLICATION_CREDENTIALS` | Optional ADC credential file configuration; otherwise use the ADC chain. |
+To store Google user or service-account credentials in the broker, pass the credential JSON file directly:
 
-The official `google-cloud-auth` library obtains and refreshes inference credentials with the `cloud-platform` scope. The provider requests authentication headers for each invocation, including ADC quota-project headers. Keep credential files and tokens on the provider host, outside model registrations, RPC payloads, archives, and logs. A fixed access token or Gemini Developer API key is not the authentication interface.
+```sh
+magic provider configure google --secret-file ./google-credentials.json --option project=your-project-id
+```
+
+For credential documents containing nested objects, a broker bundle can contain a `GOOGLE_CREDENTIALS_JSON` string holding the complete JSON document. Use `adc_file` for an existing federation configuration when you want to retain its host-managed source.
+
+Supplied credentials take precedence over ADC and are validated without falling back to another identity. To rotate broker credentials, repeat configuration with the replacement file for the same project, verify the connection, then revoke the previous credentials. Supplying a credential bundle replaces a saved ADC file reference; omit `adc_file` from that command.
+
+The official Google authentication library obtains and refreshes tokens. GKE uses `cloud-platform` and `userinfo.email` scopes; inference uses `cloud-platform`. Fixed access tokens and Gemini Developer API keys are not the authentication interface. Credentials stay on the provider host.
 
 Routing is fixed to Google's public cloud:
 
@@ -57,15 +73,11 @@ Accepted parameters are `temperature`, `top_p`, `max_tokens`, `max_completion_to
 
 ## Error handling
 
-Use a MagicMtn SDK host with credential-free protocol v5 support to receive typed `ProviderFailure` diagnostics. They include a stable reason, recovery action, operation, upstream HTTP status, bounded numeric Retry-After delay, and safe request ID when available. Legacy protocol v1 callers receive the same safe error code and message without diagnostics.
+Use a MagicMtn SDK host with diagnostic broker protocol v4 support to receive typed `ProviderFailure` diagnostics. They include a stable reason, recovery action, operation, upstream HTTP status, bounded numeric Retry-After delay, and safe request ID when available. Legacy direct ADC protocol v1 callers receive the same safe error code and message without diagnostics.
 
 Authentication failures identify ADC loading or refresh problems. HTTP failures distinguish invalid requests, authentication, permissions, missing models, capacity or quota exhaustion, service failures, timeouts, and rejected redirects. For Google's status meanings, see [API errors](https://docs.cloud.google.com/gemini-enterprise-agent-platform/reference/models/api-errors).
 
 Requests have a 300-second timeout, redirects are disabled, and inference is never automatically replayed. Failures are marked non-retryable to avoid replaying work with an uncertain outcome; inspect the recovery action and completion state before submitting again. Successful response bodies use the SDK host's configured message budget. Set `[defaults.transport]` or `[provider.google.transport]` with `max_message_bytes` in the server's `magicmtn.toml`, then restart the server. The shared default is 64 MiB; model context windows remain separate token limits. Upstream error bodies, credential errors, tokens, prompts, and endpoint URLs are not forwarded in diagnostics.
-
-## Embed the provider
-
-Library consumers can disable default features and construct `GoogleProvider::new(config, credentials)` with a `GoogleConfig` and `google_cloud_auth::credentials::Credentials`. `GoogleProvider::from_env()` loads configuration and ADC on the first runtime catalog or valid inference request. Provider inspection (`describe`) and shutdown work without credentials or network access.
 
 ## GKE microVM sandboxes
 
@@ -90,13 +102,14 @@ Use an administrator's Kubernetes context to install the [RBAC example](examples
 ```sh
 kubectl apply -f examples/gke-rbac.json
 kubectl apply -f examples/gke-network-policy.json
-export GOOGLE_CLOUD_PROJECT=your-project-id
-export MAGICMTN_GOOGLE_GKE_LOCATION=us-central1
-export MAGICMTN_GOOGLE_GKE_CLUSTER=your-cluster
-export MAGICMTN_GOOGLE_GKE_NAMESPACE=magicmtn-sandboxes
+magic provider configure google \
+  --option project=your-project-id \
+  --option gke_location=us-central1 \
+  --option gke_cluster=your-cluster \
+  --option gke_namespace=magicmtn-sandboxes
 ```
 
-GKE location is independent of `GOOGLE_CLOUD_LOCATION`, which remains the inference location. GKE requests both `cloud-platform` and `userinfo.email` OAuth scopes so Kubernetes can identify the principal by email for RBAC. When supplying explicit credentials to the library or configuring host VM access scopes, include both scopes; see [GKE API authentication](https://docs.cloud.google.com/kubernetes-engine/docs/how-to/api-server-authentication). The namespace defaults to `magicmtn-sandboxes`. Keep ADC on the host; sandboxes receive neither ADC credentials nor Kubernetes service-account tokens.
+GKE location is independent of the inference `location` setting, which remains the inference location. GKE requests both `cloud-platform` and `userinfo.email` OAuth scopes so Kubernetes can identify the principal by email for RBAC. When supplying explicit credentials to the library or configuring host VM access scopes, include both scopes; see [GKE API authentication](https://docs.cloud.google.com/kubernetes-engine/docs/how-to/api-server-authentication). The namespace defaults to `magicmtn-sandboxes`. Keep ADC on the host; sandboxes receive neither ADC credentials nor Kubernetes service-account tokens.
 
 The policy denies incoming connections and outgoing private, loopback and link-local traffic, including metadata HTTP access. It permits public IPv4 destinations and DNS on port 53. Sandbox Pods use Google's VPC DNS resolver at `169.254.169.254` for name resolution; HTTP metadata access on the same address remains blocked. The adapter requires the supplied policy's exact spec, rejects additional policies in the namespace, and verifies that the cluster has policy enforcement enabled. Keep this namespace dedicated to sandboxes. Avoid sidecar injection. Sandboxes always request `runtimeClassName: microvm`; the provider never falls back to regular containers or gVisor.
 
@@ -118,12 +131,12 @@ Bounded exec accepts a literal command and at most 32 arguments of 2 KiB each, a
 
 SSH, SCP, suspend/resume and local OCI-layout import are not supported or advertised. Shutdown closes only the provider process. No Google mutation, inference or command is automatically replayed; only read-only readiness and deletion polling repeats. After a transport failure, inspect the saved Job and session state before submitting work again.
 
-For embedded use, call `GoogleProvider::new(config, credentials)?.with_gke_config(GkeConfig::new(project, location, cluster, namespace)?)`. It implements both `InferenceBackend` and `SandboxBackend` without default features. Credentials supplied to `new` are reused for GKE operations.
+For library integration, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Model discovery and refresh
 
-Runtime discovery uses the configured Google region and Application Default Credentials to list Google publisher models. It returns Gemini text-chat routes as `google/<model-id>`, filters image, audio, live, embedding, and deprecated entries, and follows bounded pagination. Token limits come from catalog metadata when supplied; entries without limits use a conservative 4,096-token context budget and 1,024-token output budget. Discovery only reads catalog metadata and creates no endpoints or inference requests.
+Runtime discovery uses the configured Google region and saved credentials or workload identity to list Google publisher models. It returns Gemini text-chat routes as `google/<model-id>`, filters image, audio, live, embedding, and deprecated entries, and follows bounded pagination. Token limits come from catalog metadata when supplied; entries without limits use a conservative 4,096-token context budget and 1,024-token output budget. Discovery only reads catalog metadata and creates no endpoints or inference requests.
 
 MagicMtn caches the returned catalog per provider connection and refreshes it when the provider or connection changes. After changing model availability externally, request an explicit refresh with `POST /v1/provider-connections/{connection-id}/models/refresh` on your MagicMtn control plane, or `POST /v1/pi/catalog/refresh` on the local service. SDK hosts call `InferenceBackend::list_models()` or the `inference_models_list` RPC operation. Provider inspection with `describe` remains offline and credential-free.
 
-Build with `cargo build --release --features inference-only` to expose chat and model discovery operations through the executable. The default build exposes inference and GKE sandbox operations.
+
