@@ -14,10 +14,35 @@ use std::path::Path;
 use std::time::Duration;
 use tokio::time::timeout;
 
+/// Configurations schedulable on an existing GKE microVM node pool.
+/// Available node capacity and namespace quotas govern admission.
+pub fn computer_offerings() -> Vec<magicmtn_sdk::computer::ComputerOffering> {
+    use magicmtn_sdk::computer::{ComputerOffering, OperatingSystem};
+    [(1, 1), (2, 4), (2, 8), (4, 8)]
+        .into_iter()
+        .map(|(vcpu, ram_gib)| ComputerOffering {
+            id: format!("linux-{vcpu}cpu-{ram_gib}gib"),
+            os: OperatingSystem::Linux,
+            vcpu,
+            ram_mib: ram_gib * 1024,
+            min_disk_gib: 5,
+            max_disk_gib: 100,
+        })
+        .collect()
+}
+
+pub(super) fn offering(
+    allocation: &magicmtn_sdk::computer::ComputerAllocation,
+) -> Result<magicmtn_sdk::computer::ComputerOffering> {
+    computer_offerings().into_iter().find(|o| o.supports(allocation))
+        .ok_or_else(|| failure("sandbox_allocation_invalid","Select an advertised Google computer offering and a disk budget between 5 and 100 GiB"))
+}
+
 pub fn capabilities() -> Capabilities {
     let mut capabilities = Capabilities::inference(vec!["chat".into()]);
     capabilities.inference_model_discovery = true;
     if !cfg!(feature = "inference-only") {
+        capabilities.computer_offerings = computer_offerings();
         capabilities.sandbox_operations = vec![
             SandboxOperation::PrepareImage,
             SandboxOperation::Create,
@@ -96,6 +121,26 @@ impl SandboxBackend for GoogleProvider {
             self.gke()
                 .await?
                 .create(image, session, ttl.min(MAX_TTL))
+                .await
+        })
+    }
+    fn create_computer<'a>(
+        &'a self,
+        value: &'a str,
+        ttl: u32,
+        allocation: &'a magicmtn_sdk::computer::ComputerAllocation,
+    ) -> BoxFuture<'a, ProviderSandbox> {
+        Box::pin(async move {
+            offering(allocation)?;
+            let (image, session) = template(value)?;
+            require(
+                ttl > 0,
+                "sandbox_ttl_invalid",
+                "Sandbox TTL must be positive",
+            )?;
+            self.gke()
+                .await?
+                .create_computer(image, session, ttl.min(MAX_TTL), Some(allocation))
                 .await
         })
     }

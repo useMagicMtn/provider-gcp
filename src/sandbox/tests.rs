@@ -226,7 +226,7 @@ fn reason(error: anyhow::Error) -> String {
 }
 fn pod(r: &Reference) -> Value {
     json!({"metadata":{"name":"pod","namespace":"ns","uid":POD_UID,"labels":{"magicmtn.ai/provider":OWNER},"ownerReferences":[{"kind":"Job","uid":r.uid,"controller":true}]},
-        "spec":job_spec("ns",&r.job,&r.image,&r.session,r.ttl)["spec"]["template"]["spec"],"status":{"phase":"Running","containerStatuses":[{"name":"sandbox","ready":true}]}})
+        "spec":job_spec("ns",&r.job,&r.image,&r.session,r.ttl,r.allocation.as_ref()).unwrap()["spec"]["template"]["spec"],"status":{"phase":"Running","containerStatuses":[{"name":"sandbox","ready":true}]}})
 }
 #[test]
 fn rejects_unscoped_templates_and_invalid_configuration() {
@@ -489,4 +489,105 @@ async fn oversized_escaped_input_fails_before_credentials() {
         ),
         "sandbox_exec_invalid"
     );
+}
+
+#[tokio::test]
+async fn elected_resources_are_pinned_through_create_replay_status_and_cleanup() {
+    use magicmtn_sdk::computer::ComputerAllocation;
+    for shape in super::super::backend::computer_offerings() {
+        let (api, state, _, server) = mock().await;
+        let allocation = ComputerAllocation {
+            offering_id: shape.id.clone(),
+            disk_gib: 20,
+        };
+        let saved = api
+            .create_computer(&image(), SESSION, 60, Some(&allocation))
+            .await
+            .unwrap();
+        let reference = api.reference(&saved).unwrap();
+        assert_eq!(reference.allocation, Some(allocation.clone()));
+        assert_eq!(
+            saved.metadata.as_ref().unwrap()["computer_allocation"],
+            json!(allocation)
+        );
+        let resources = json!({"cpu":shape.vcpu.to_string(),"memory":format!("{}Gi",shape.ram_mib/1024),"ephemeral-storage":"20Gi"});
+        {
+            let fixture = state.lock().unwrap();
+            let container =
+                &fixture.job.as_ref().unwrap()["spec"]["template"]["spec"]["containers"][0];
+            assert_eq!(container["resources"]["requests"], resources);
+            assert_eq!(container["resources"]["limits"], resources);
+        }
+        let repeated = api
+            .create_computer(&image(), SESSION, 60, Some(&allocation))
+            .await
+            .unwrap();
+        assert_eq!(saved.provider_id, repeated.provider_id);
+        for other in [
+            ComputerAllocation {
+                disk_gib: 21,
+                ..allocation.clone()
+            },
+            ComputerAllocation {
+                offering_id: if shape.vcpu == 1 {
+                    "linux-2cpu-4gib"
+                } else {
+                    "linux-1cpu-1gib"
+                }
+                .into(),
+                disk_gib: 20,
+            },
+        ] {
+            assert_eq!(
+                reason(
+                    api.create_computer(&image(), SESSION, 60, Some(&other))
+                        .await
+                        .unwrap_err()
+                ),
+                "sandbox_configuration_conflict"
+            );
+        }
+        state.lock().unwrap().pod = Some(pod(&reference));
+        assert_eq!(api.status(&reference).await.unwrap(), SandboxState::Running);
+        state.lock().unwrap().pod.as_mut().unwrap()["spec"]["containers"][0]["resources"]["limits"]
+            ["ephemeral-storage"] = json!("21Gi");
+        assert_eq!(
+            reason(api.status(&reference).await.unwrap_err()),
+            "sandbox_pod_invalid"
+        );
+        state.lock().unwrap().pod = Some(pod(&reference));
+        api.terminate(&reference).await.unwrap();
+        assert_eq!(api.status(&reference).await.unwrap(), SandboxState::Missing);
+        let posts = state
+            .lock()
+            .unwrap()
+            .requests
+            .iter()
+            .filter(|(method, _, _)| method == "POST")
+            .count();
+        assert_eq!(posts, 1);
+        server.abort();
+    }
+}
+
+#[tokio::test]
+async fn unsupported_computer_allocations_fail_before_credentials() {
+    use magicmtn_sdk::computer::ComputerAllocation;
+    let provider = GoogleProvider::default();
+    for allocation in [
+        ComputerAllocation {
+            offering_id: "linux-1cpu-1gib".into(),
+            disk_gib: 101,
+        },
+        ComputerAllocation {
+            offering_id: "unknown".into(),
+            disk_gib: 10,
+        },
+    ] {
+        let error = provider
+            .create_computer(&format!("image:{}|{SESSION}", image()), 60, &allocation)
+            .await
+            .unwrap_err();
+        assert_eq!(reason(error), "sandbox_allocation_invalid");
+    }
 }

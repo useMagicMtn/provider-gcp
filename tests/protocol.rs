@@ -92,6 +92,26 @@ fn persistent_discovery_failures_and_shutdown_support_legacy_and_diagnostic_prot
             assert!(manifest.credential.is_none());
             assert!(manifest.capabilities.inference_model_discovery);
             assert!(manifest.capabilities.inference_models.is_empty());
+            assert_eq!(
+                manifest.capabilities.computer_offerings.len(),
+                if cfg!(feature = "inference-only") {
+                    0
+                } else {
+                    4
+                }
+            );
+            if !cfg!(feature = "inference-only") {
+                assert!(manifest.capabilities.supports(
+                    &magicmtn_sdk::plugin::Operation::ComputerCreate {
+                        template: "image:test".into(),
+                        ttl_seconds: 60,
+                        allocation: magicmtn_sdk::computer::ComputerAllocation {
+                            offering_id: "linux-1cpu-1gib".into(),
+                            disk_gib: 10
+                        }
+                    }
+                ));
+            }
         }
         for (index, reason, message) in [
             (2, "project_missing", "GOOGLE_CLOUD_PROJECT is required"),
@@ -333,4 +353,35 @@ async fn sdk_host_starts_broker_with_saved_routing_and_optional_credentials() {
         client.shutdown().await;
     }
     registry.shutdown().await;
+}
+
+#[test]
+fn computer_create_dispatches_and_invalid_allocations_are_rejected() {
+    let create = |disk| {
+        json!({"name":"computer_create","arguments":{
+        "template":format!("image:registry.example/canonical@sha256:{}|55555555-5555-4555-8555-555555555555","a".repeat(64)),
+        "ttl_seconds":60,"allocation":{"offering_id":"linux-1cpu-1gib","disk_gib":disk}}})
+    };
+    let responses = rpc(5, vec![create(101), create(10), json!({"name":"shutdown"})]);
+    let Outcome::Error(error) = &responses[0].outcome else {
+        panic!("unsupported allocation accepted")
+    };
+    assert_eq!(
+        error.code,
+        magicmtn_sdk::plugin::ErrorCode::UnsupportedOperation
+    );
+    if cfg!(feature = "inference-only") {
+        let Outcome::Error(error) = &responses[1].outcome else {
+            panic!("sandbox operation advertised by inference-only build")
+        };
+        assert_eq!(
+            error.code,
+            magicmtn_sdk::plugin::ErrorCode::UnsupportedOperation
+        );
+    } else {
+        let Outcome::Failure(failure) = &responses[1].outcome else {
+            panic!("computer create did not reach GKE dispatch")
+        };
+        assert_eq!(failure.diagnostics.reason, "gke_configuration_missing");
+    }
 }
