@@ -47,7 +47,7 @@ magic provider configure google \
   --option gke_cluster=your-cluster
 ```
 
-See [USAGE.md](USAGE.md) for local ADC login, permissions, and GKE prerequisites. Packages support Apple Silicon macOS and x86-64 or ARM64 Linux. Google Cloud usage is billed to your project.
+See [USAGE.md](USAGE.md) for local ADC login, permissions, and GKE prerequisites. Packages support Apple Silicon macOS and x86-64 or ARM64 Linux with glibc 2.39 or later. Google Cloud usage is billed to your project.
 
 ## Use
 

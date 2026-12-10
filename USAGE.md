@@ -2,6 +2,8 @@
 
 Run managed text chat and function tools from a standalone MagicMtn installation or SDK host. Configure Google credentials through MagicMtn's credential broker or use host workload identity.
 
+Registry packages support Apple Silicon macOS and x86-64 or ARM64 Linux with glibc 2.39 or later. Use MagicMtn CLI 1.5.0 or later.
+
 ## Google Cloud configuration
 
 Enable the Vertex AI API (`aiplatform.googleapis.com`) in a billing-enabled project and give the calling principal inference access. Model access, quotas, and location availability must be configured for that project.
