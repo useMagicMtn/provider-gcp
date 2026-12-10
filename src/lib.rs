@@ -14,7 +14,7 @@ mod error;
 mod sandbox;
 mod setup;
 use error::{failure, invalid_request};
-pub use sandbox::{GkeConfig, capabilities};
+pub use sandbox::{GkeConfig, capabilities, computer_offerings};
 pub use setup::setup_spec;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

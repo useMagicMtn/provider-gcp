@@ -11,15 +11,15 @@ Use Google Cloud for chat, function tools, and isolated GKE microVM sandboxes in
 
 ## Install
 
-Install the provider package on your MagicMtn host:
+With MagicMtn CLI 1.5.0 or later, install the provider from the [MagicMtn Registry](https://magicmtn.ai/registry/google) on your MagicMtn host. Use `magic update` to upgrade an existing CLI installation.
 
 ```sh
-magic provider install --file ./google-provider.tar.gz
+magic provider install google
 ```
 
 ## Configure
 
-With your MagicMtn server running, configure a project using the host's Google workload identity:
+Start your standalone MagicMtn server with `magic server start`. In another terminal, configure a Google Cloud project using the host's workload identity:
 
 ```sh
 magic provider configure google --option project=your-project-id
@@ -47,12 +47,42 @@ magic provider configure google \
   --option gke_cluster=your-cluster
 ```
 
-See [USAGE.md](USAGE.md) for local ADC login, permissions, and GKE prerequisites.
+See [USAGE.md](USAGE.md) for local ADC login, permissions, and GKE prerequisites. Packages support Apple Silicon macOS and x86-64 or ARM64 Linux. Google Cloud usage is billed to your project.
 
 ## Use
 
 Select provider `google` and a publisher-qualified model name such as `google/YOUR_MODEL_ID` for chat and function tools. For sandboxes, use an existing GKE microVM cluster and an immutable container image.
 
+## Computer offerings
+
+GKE microVM sandboxes support these Linux configurations on your configured cluster.
+
+| vCPU | RAM   | Disk budget |
+| ---- | ----- | ----------- |
+| 1    | 1 GiB | 5–100 GiB   |
+| 2    | 4 GiB | 5–100 GiB   |
+| 2    | 8 GiB | 5–100 GiB   |
+| 4    | 8 GiB | 5–100 GiB   |
+
+MagicMtn selects within its 100 GiB disk ceiling. The selected CPU, RAM, and ephemeral disk budget become Kubernetes resource requests and limits. Scheduling depends on your microVM node capacity and namespace quotas. Disk usage includes writable container files and logs; exceeding the budget can cause eviction.
+
+With the standalone server running and the GKE settings configured, prepare Canonical and create a computer:
+
+```sh
+magic images prepare canonical --provider google
+sandbox_id=$(magic computer new --provider google --image canonical --vcpu 2 --ram 4 --disk 20)
+magic computer exec "$sandbox_id" -- /bin/echo hello
+magic computer terminate "$sandbox_id" --yes
+```
+
+Omit the resource flags to request Linux, 1 vCPU, 1 GiB RAM, and a 10 GiB disk budget. See [USAGE.md](USAGE.md#gke-microvm-sandboxes) for cluster and image requirements.
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for source builds, tests, library integration, and packaging.
+
+Report bugs and feature requests in [GitHub issues](https://github.com/useMagicMtn/provider-gcp/issues). For vulnerabilities, follow the [security policy](SECURITY.md).
+
+## License
+
+Licensed under the [Apache License 2.0](LICENSE).

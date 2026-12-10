@@ -92,6 +92,26 @@ fn persistent_discovery_failures_and_shutdown_support_legacy_and_diagnostic_prot
             assert!(manifest.credential.is_none());
             assert!(manifest.capabilities.inference_model_discovery);
             assert!(manifest.capabilities.inference_models.is_empty());
+            assert_eq!(
+                manifest.capabilities.computer_offerings.len(),
+                if cfg!(feature = "inference-only") {
+                    0
+                } else {
+                    4
+                }
+            );
+            if !cfg!(feature = "inference-only") {
+                assert!(manifest.capabilities.supports(
+                    &magicmtn_sdk::plugin::Operation::ComputerCreate {
+                        template: "image:test".into(),
+                        ttl_seconds: 60,
+                        allocation: magicmtn_sdk::computer::ComputerAllocation {
+                            offering_id: "linux-1cpu-1gib".into(),
+                            disk_gib: 10
+                        }
+                    }
+                ));
+            }
         }
         for (index, reason, message) in [
             (2, "project_missing", "GOOGLE_CLOUD_PROJECT is required"),
@@ -233,6 +253,51 @@ fn broker_discovery_declares_optional_credentials_and_explicit_project_setup() {
     assert!(options.contains_key("gke_cluster"));
 }
 
+#[tokio::test]
+#[ignore = "requires ./package.sh to build the native release archive"]
+async fn packaged_archive_installs_and_discovers_without_credentials() {
+    use magicmtn_provider_framework::host::Registry;
+    use std::path::Path;
+
+    let root = tempfile::tempdir().unwrap();
+    let registry = Registry::new(root.path().to_path_buf()).unwrap();
+    let archive = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+        "dist/google-{}-{}-{}.tar.gz",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+    ));
+    let bytes = std::fs::read(archive).unwrap();
+    let installed = registry.install(&bytes).await.unwrap();
+    assert_eq!(installed.package.name, "google");
+    assert_eq!(installed.package.version, env!("CARGO_PKG_VERSION"));
+    assert_eq!(installed.package.protocol_version, 4);
+    assert_eq!(
+        installed.manifest.provider_version,
+        env!("CARGO_PKG_VERSION")
+    );
+    assert!(installed.manifest.credential.unwrap().fields.is_empty());
+    let capabilities = installed.manifest.capabilities;
+    assert_eq!(capabilities.inference_tasks, ["chat"]);
+    assert!(capabilities.inference_model_discovery);
+    assert!(capabilities.setup.unwrap().options.contains_key("project"));
+    assert_eq!(capabilities.computer_offerings.len(), 4);
+    assert_eq!(
+        std::fs::read(
+            root.path()
+                .join("google")
+                .join(env!("CARGO_PKG_VERSION"))
+                .join("LICENSE")
+        )
+        .unwrap(),
+        include_bytes!("../LICENSE")
+    );
+    // Reinstalling the identical release preserves its immutable identity.
+    let reinstalled = registry.install(&bytes).await.unwrap();
+    assert_eq!(reinstalled.package, installed.package);
+    registry.shutdown().await;
+}
+
 #[test]
 fn keyless_and_supplied_broker_credentials_use_setup_without_ambient_routing() {
     for credentials in [
@@ -333,4 +398,35 @@ async fn sdk_host_starts_broker_with_saved_routing_and_optional_credentials() {
         client.shutdown().await;
     }
     registry.shutdown().await;
+}
+
+#[test]
+fn computer_create_dispatches_and_invalid_allocations_are_rejected() {
+    let create = |disk| {
+        json!({"name":"computer_create","arguments":{
+        "template":format!("image:registry.example/canonical@sha256:{}|55555555-5555-4555-8555-555555555555","a".repeat(64)),
+        "ttl_seconds":60,"allocation":{"offering_id":"linux-1cpu-1gib","disk_gib":disk}}})
+    };
+    let responses = rpc(5, vec![create(101), create(10), json!({"name":"shutdown"})]);
+    let Outcome::Error(error) = &responses[0].outcome else {
+        panic!("unsupported allocation accepted")
+    };
+    assert_eq!(
+        error.code,
+        magicmtn_sdk::plugin::ErrorCode::UnsupportedOperation
+    );
+    if cfg!(feature = "inference-only") {
+        let Outcome::Error(error) = &responses[1].outcome else {
+            panic!("sandbox operation advertised by inference-only build")
+        };
+        assert_eq!(
+            error.code,
+            magicmtn_sdk::plugin::ErrorCode::UnsupportedOperation
+        );
+    } else {
+        let Outcome::Failure(failure) = &responses[1].outcome else {
+            panic!("computer create did not reach GKE dispatch")
+        };
+        assert_eq!(failure.diagnostics.reason, "gke_configuration_missing");
+    }
 }

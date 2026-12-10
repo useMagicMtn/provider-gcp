@@ -1,6 +1,13 @@
 # Contributing
 
-Build with a current stable Rust toolchain and a sibling `magicmtn` checkout at the revision in [SDK_REVISION](SDK_REVISION). Python 3.11 or later is needed for packaging.
+Build with a current stable Rust toolchain and Python 3.11 or later. Use the public [MagicMtn SDK source](https://github.com/useMagicMtn/magicmtn) at the revision in [SDK_REVISION](SDK_REVISION). For a new sibling checkout, run these commands from this repository:
+
+```sh
+jj git clone https://github.com/useMagicMtn/magicmtn ../magicmtn
+jj -R ../magicmtn edit "$(cat SDK_REVISION)"
+```
+
+Configure Cargo and build:
 
 ```sh
 cp .cargo/config.toml.example .cargo/config.toml
@@ -30,7 +37,17 @@ For live verification, configure ADC as described in the [usage guide](USAGE.md)
 ./package.sh
 ```
 
-Build natively for the target platform. The archive at `dist/google-<version>-<os>-<arch>.tar.gz` contains `provider` and `package.json`. The manifest records protocol v4 and the executable's SHA-256 checksum. Cargo publication is disabled; no license is declared in this repository.
+Build natively for the target platform. The archive at `dist/google-<version>-<os>-<arch>.tar.gz` contains `provider`, `package.json`, and the Apache-2.0 `LICENSE` with copyright attribution. The manifest records protocol v4 and the executable's SHA-256 checksum. Archive metadata is normalized so packaging the same binary produces the same archive. Cargo publication is disabled; users install native packages through the MagicMtn Registry.
+
+Verify the generated archive through the SDK's installer:
+
+```sh
+cargo test --locked --test protocol packaged_archive_installs_and_discovers_without_credentials -- --ignored
+```
+
+The test installs into a temporary provider store, verifies package identity and license preservation, and discovers capabilities without Google credentials or network access. CI runs it on Apple Silicon macOS and x86-64/ARM64 Linux after the regular checks and packaging.
+
+Version tags use `v<version>` matching `Cargo.toml`. The release workflow runs CI on all three platforms, builds and checks the archives, and creates a draft GitHub release with a `SHA256SUMS` file. Review the draft and complete live validation before distributing the release. Registry publication is managed separately from GitHub releases.
 
 Keep the `Cargo.toml`, `Cargo.lock`, and `src/` layout usable by SDK hosts that stage source builds. Preserve provider ID `google`, binary name `magicmtn-provider-google`, lazy ADC initialization, and credential-free discovery. Changed release binaries require a new version and digest.
 
@@ -45,3 +62,9 @@ The executable accepts broker startup protocols v2/v4 and retains direct ADC pro
 Disable default features for library embedding. `GoogleProvider::new(config, credentials)` accepts explicit `GoogleConfig` routing and Google credentials. `with_gke_config` selects existing GKE resources for embedded use. `from_credential` is the broker entry point. `from_env` retains the legacy direct ADC interface with `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION`, and the host's ADC chain; it is not used by broker startup.
 
 Build with `cargo build --release --features inference-only` to expose chat and model discovery operations through the executable. The default build exposes inference and GKE sandbox operations.
+
+SDK hosts call `InferenceBackend::list_models()` or the `inference_models_list` RPC operation to refresh model discovery.
+
+## Submitting changes
+
+Open a pull request describing the user-visible behavior, compatibility implications, and checks performed. Use [GitHub issues](https://github.com/useMagicMtn/provider-gcp/issues) for bugs and feature requests and the [security policy](SECURITY.md) for vulnerability reports. Keep credentials, local Cargo configuration, and build artifacts out of contributions. Contributions are provided under the [Apache License 2.0](LICENSE).

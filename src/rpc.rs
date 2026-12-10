@@ -105,6 +105,14 @@ pub async fn run() -> Result<()> {
                 .prepare_image(&images)
                 .await
                 .map(Value::PreparedImage),
+            Operation::ComputerCreate {
+                template,
+                ttl_seconds,
+                allocation,
+            } => backend
+                .create_computer(&template, ttl_seconds, &allocation)
+                .await
+                .map(Value::Sandbox),
             Operation::SandboxCreate {
                 template,
                 ttl_seconds,

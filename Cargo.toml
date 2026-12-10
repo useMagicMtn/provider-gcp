@@ -1,11 +1,15 @@
 [package]
 name = "magicmtn-provider-google"
-version = "0.5.0"
+version = "0.6.1"
 edition = "2024"
 publish = false
+license = "Apache-2.0"
 description = "Google Cloud inference and GKE microVM sandboxes for MagicMtn"
+repository = "https://github.com/useMagicMtn/provider-gcp"
+homepage = "https://magicmtn.ai/registry/google"
+keywords = ["magicmtn", "google-cloud", "inference", "gke", "sandbox"]
 readme = "README.md"
-include = ["src/**/*.rs", "src/**/*.py", "tests/*.rs", "tests/*.py", "examples/**", "Cargo.toml", "Cargo.lock", "README.md", "CONTRIBUTING.md", "AGENTS.md", ".cargo/config.toml.example", "package.sh", "SDK_REVISION", "USAGE.md"]
+include = ["src/**/*.rs", "src/**/*.py", "tests/*.rs", "tests/*.py", "examples/**", "Cargo.toml", "Cargo.lock", "README.md", "CONTRIBUTING.md", "AGENTS.md", "SECURITY.md", "LICENSE", ".github/assets/*.svg", ".cargo/config.toml.example", "package.sh", "SDK_REVISION", "USAGE.md"]
 
 [package.metadata.magicmtn]
 protocol-version = 4

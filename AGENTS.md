@@ -37,7 +37,7 @@ Tests use loopback HTTP, fake credentials, and credential-free discovery; they a
 - Keep Google-only HTTPS routing, disabled redirects, request deadlines, and no automatic inference replay. Keep credentials on the host; never log tokens, prompts, upstream response bodies, or credential errors.
 - Preserve parameter validation, tool-call IDs, thought signatures and other Google metadata, token usage, finish reasons, and text normalization across the SDK boundary.
 - Keep the library usable with default features disabled. Keep dependencies and `Cargo.lock` stable unless an update is part of the task.
-- Do not commit `.cargo/config.toml`, credentials, `target/`, or `dist/`. Keep Cargo publication disabled and do not add public registry installation instructions or a license declaration.
+- Do not commit `.cargo/config.toml`, credentials, `target/`, or `dist/`. Keep Cargo publication disabled. Distribute native packages through the MagicMtn Registry under Apache-2.0 and include `LICENSE` in every archive.
 
 ## SDK and failures
 

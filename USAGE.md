@@ -123,7 +123,9 @@ Create through the SDK with a template in this form, using a new nonzero UUID fo
 image:REGISTRY/REPOSITORY@sha256:DIGEST|SESSION_UUID
 ```
 
-The explicit `gke-microvm:` prefix accepts the same image and session suffix. Repeating create for an existing matching Job returns its saved identity; a different image or TTL is rejected. Each Job has one sandbox container, no automatic workload restarts, a native lifetime capped at eight hours, and automatic Job cleanup five minutes after completion. Specify a shorter positive lifetime with `create_with_ttl`; the default is eight hours. Stopped sandboxes cannot be resumed.
+The explicit `gke-microvm:` prefix accepts the same image and session suffix. Repeating create for an existing matching Job returns its saved identity; a different image, TTL, or selected resource allocation is rejected. Each Job has one sandbox container, no automatic workload restarts, a native lifetime capped at eight hours, and automatic Job cleanup five minutes after completion. Specify a shorter positive lifetime with `create_with_ttl`; the default is eight hours. Stopped sandboxes cannot be resumed.
+
+Resource-selected creation applies the elected vCPU count, RAM, and disk budget as equal Kubernetes requests and limits. Disk uses `ephemeral-storage`, which covers the writable container layer and logs. Configure nodes with [supported local ephemeral-storage accounting](https://kubernetes.io/docs/concepts/storage/ephemeral-storage/). Kubernetes can evict a sandbox that exceeds its disk budget. These budgets follow MagicMtn's 5–100 GiB selection policy.
 
 Keep the complete returned `ProviderSandbox`. Its reference binds the project, location, cluster ID, cluster certificate, namespace UID, RuntimeClass UID and Job UID. Status distinguishes running, stopped and missing resources; pending startup and terminating resources return typed diagnostics. Exec and terminate reject ownership or identity changes. Foreground termination uses a UID precondition and waits up to 30 seconds for Job removal; a timeout reports pending cleanup, not success.
 
@@ -137,6 +139,6 @@ For library integration, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Runtime discovery uses the configured Google region and saved credentials or workload identity to list Google publisher models. It returns Gemini text-chat routes as `google/<model-id>`, filters image, audio, live, embedding, and deprecated entries, and follows bounded pagination. Token limits come from catalog metadata when supplied; entries without limits use a conservative 4,096-token context budget and 1,024-token output budget. Discovery only reads catalog metadata and creates no endpoints or inference requests.
 
-MagicMtn caches the returned catalog per provider connection and refreshes it when the provider or connection changes. After changing model availability externally, request an explicit refresh with `POST /v1/provider-connections/{connection-id}/models/refresh` on your MagicMtn control plane, or `POST /v1/pi/catalog/refresh` on the local service. SDK hosts call `InferenceBackend::list_models()` or the `inference_models_list` RPC operation. Provider inspection with `describe` remains offline and credential-free.
+MagicMtn caches the returned catalog per provider connection and refreshes it when the provider or connection changes. After changing model availability externally, request an explicit refresh with `POST /v1/pi/catalog/refresh` on your standalone MagicMtn server. Provider inspection with `describe` remains offline and credential-free.
 
 
