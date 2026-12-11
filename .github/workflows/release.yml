@@ -18,14 +18,14 @@ jobs:
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          pattern: google-*
+          pattern: gcp-*
           path: packages
           merge-multiple: true
       - name: Create draft release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_NOTES: 'Install with `magic provider install google`. See the README and USAGE.md for Google Cloud project, credential, and GKE setup.'
+          RELEASE_NOTES: 'Install with `magic provider install gcp`. See the README and USAGE.md for Google Cloud project, credential, and GKE setup.'
         run: |
           cd packages
           sha256sum ./*.tar.gz > SHA256SUMS

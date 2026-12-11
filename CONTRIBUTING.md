@@ -37,7 +37,7 @@ For live verification, configure ADC as described in the [usage guide](USAGE.md)
 ./package.sh
 ```
 
-Build natively for the target platform. The archive at `dist/google-<version>-<os>-<arch>.tar.gz` contains `provider`, `package.json`, and the Apache-2.0 `LICENSE` with copyright attribution. The manifest records protocol v4 and the executable's SHA-256 checksum. Archive metadata is normalized so packaging the same binary produces the same archive. Cargo publication is disabled; users install native packages through the MagicMtn Registry.
+Build natively for the target platform. The archive at `dist/gcp-<version>-<os>-<arch>.tar.gz` contains `provider`, `package.json`, and the Apache-2.0 `LICENSE` with copyright attribution. The manifest records protocol v4 and the executable's SHA-256 checksum. Archive metadata is normalized so packaging the same binary produces the same archive. Cargo publication is disabled; users install native packages through the MagicMtn Registry.
 
 Verify the generated archive through the SDK's installer:
 
@@ -49,7 +49,7 @@ The test installs into a temporary provider store, verifies package identity and
 
 Version tags use `v<version>` matching `Cargo.toml`. The release workflow runs CI on all three platforms, builds and checks the archives, and creates a draft GitHub release with a `SHA256SUMS` file. Review the draft and complete live validation before distributing the release. Registry publication is managed separately from GitHub releases.
 
-Keep the `Cargo.toml`, `Cargo.lock`, and `src/` layout usable by SDK hosts that stage source builds. Preserve provider ID `google`, binary name `magicmtn-provider-google`, lazy ADC initialization, and credential-free discovery. Changed release binaries require a new version and digest.
+Keep the `Cargo.toml`, `Cargo.lock`, and `src/` layout usable by SDK hosts that stage source builds. Publish Registry packages as `gcp` and preserve legacy provider ID `google`, binary name `magicmtn-provider-google`, lazy ADC initialization, and credential-free discovery. Changed release binaries require a new version and digest.
 
 ## Provider setup and library integration
 

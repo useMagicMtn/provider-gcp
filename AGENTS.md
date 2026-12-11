@@ -32,7 +32,7 @@ Tests use loopback HTTP, fake credentials, and credential-free discovery; they a
 
 ## Compatibility boundaries
 
-- The product name is Provider for Google Cloud. Preserve provider ID `google`, executable `magicmtn-provider-google`, broker protocol v4 with v2 and direct ADC v1/v5 compatibility, task `chat`, and public library interfaces.
+- The product name is Provider for Google Cloud. Use Registry name `gcp` while preserving legacy provider ID `google`, executable `magicmtn-provider-google`, broker protocol v4 with v2 and direct ADC v1/v5 compatibility, task `chat`, and public library interfaces.
 - Preserve lazy configuration and ADC initialization. Discovery and shutdown must work without credentials or network access. Stdout belongs to protocol JSON; diagnostics belong on stderr.
 - Keep Google-only HTTPS routing, disabled redirects, request deadlines, and no automatic inference replay. Keep credentials on the host; never log tokens, prompts, upstream response bodies, or credential errors.
 - Preserve parameter validation, tool-call IDs, thought signatures and other Google metadata, token usage, finish reasons, and text normalization across the SDK boundary.

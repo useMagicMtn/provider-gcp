@@ -7,6 +7,10 @@ use std::{
 };
 
 fn rpc(version: u32, operations: Vec<Value>) -> Vec<Response> {
+    rpc_named("google", version, operations)
+}
+
+fn rpc_named(name: &str, version: u32, operations: Vec<Value>) -> Vec<Response> {
     let mut child = Command::new(env!("CARGO_BIN_EXE_magicmtn-provider-google"))
         .env_remove("GOOGLE_CLOUD_PROJECT")
         .env(
@@ -23,7 +27,7 @@ fn rpc(version: u32, operations: Vec<Value>) -> Vec<Response> {
         writeln!(
             stdin,
             "{}",
-            json!({"id":id,"protocol_version":version,"provider":"google","operation":operation})
+            json!({"id":id,"protocol_version":version,"provider":name,"operation":operation})
         )
         .unwrap();
     }
@@ -45,7 +49,7 @@ fn rpc(version: u32, operations: Vec<Value>) -> Vec<Response> {
     assert_eq!(responses.len(), operations.len());
     for (id, response) in responses.iter().enumerate() {
         assert_eq!(response.id, id as u64);
-        assert_eq!(response.provider, "google");
+        assert_eq!(response.provider, name);
         assert_eq!(response.protocol_version, version);
     }
     responses
@@ -189,6 +193,10 @@ fn valid_sandbox_request_reaches_gke_configuration_without_affecting_discovery()
 }
 
 fn broker(credential: Value, operations: Vec<Value>) -> Vec<Response> {
+    broker_named("google", credential, operations)
+}
+
+fn broker_named(name: &str, credential: Value, operations: Vec<Value>) -> Vec<Response> {
     let mut command = Command::new(env!("CARGO_BIN_EXE_magicmtn-provider-google"));
     for key in [
         "PROJECT",
@@ -213,12 +221,12 @@ fn broker(credential: Value, operations: Vec<Value>) -> Vec<Response> {
         .spawn()
         .unwrap();
     let mut input = child.stdin.take().unwrap();
-    writeln!(input,"{}",json!({"id":1,"protocol_version":4,"provider":"google","credential":credential,"verify_account":false})).unwrap();
+    writeln!(input,"{}",json!({"id":1,"protocol_version":4,"provider":name,"credential":credential,"verify_account":false})).unwrap();
     for (index, operation) in operations.into_iter().enumerate() {
         writeln!(
             input,
             "{}",
-            json!({"id":index+2,"protocol_version":4,"provider":"google","operation":operation})
+            json!({"id":index+2,"protocol_version":4,"provider":name,"operation":operation})
         )
         .unwrap();
     }
@@ -262,14 +270,14 @@ async fn packaged_archive_installs_and_discovers_without_credentials() {
     let root = tempfile::tempdir().unwrap();
     let registry = Registry::new(root.path().to_path_buf()).unwrap();
     let archive = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
-        "dist/google-{}-{}-{}.tar.gz",
+        "dist/gcp-{}-{}-{}.tar.gz",
         env!("CARGO_PKG_VERSION"),
         std::env::consts::OS,
         std::env::consts::ARCH,
     ));
     let bytes = std::fs::read(archive).unwrap();
     let installed = registry.install(&bytes).await.unwrap();
-    assert_eq!(installed.package.name, "google");
+    assert_eq!(installed.package.name, "gcp");
     assert_eq!(installed.package.version, env!("CARGO_PKG_VERSION"));
     assert_eq!(installed.package.protocol_version, 4);
     assert_eq!(
@@ -285,7 +293,7 @@ async fn packaged_archive_installs_and_discovers_without_credentials() {
     assert_eq!(
         std::fs::read(
             root.path()
-                .join("google")
+                .join("gcp")
                 .join(env!("CARGO_PKG_VERSION"))
                 .join("LICENSE")
         )
@@ -428,5 +436,64 @@ fn computer_create_dispatches_and_invalid_allocations_are_rejected() {
             panic!("computer create did not reach GKE dispatch")
         };
         assert_eq!(failure.diagnostics.reason, "gke_configuration_missing");
+    }
+}
+
+#[test]
+fn gcp_registry_identity_supports_discovery_and_broker_setup() {
+    for version in [1, 5] {
+        let responses = rpc_named(
+            "gcp",
+            version,
+            vec![json!({"name":"describe"}), json!({"name":"shutdown"})],
+        );
+        assert!(
+            responses
+                .iter()
+                .all(|r| matches!(r.outcome, Outcome::Ok(_)))
+        );
+    }
+    let responses = broker_named("gcp", Value::Null, vec![]);
+    assert_eq!(responses[0].provider, "gcp");
+    assert!(matches!(responses[0].outcome, Outcome::Ok(_)));
+    let responses = broker_named(
+        "gcp",
+        json!({}),
+        vec![json!({"name":"describe"}), json!({"name":"shutdown"})],
+    );
+    assert!(
+        responses
+            .iter()
+            .all(|r| r.provider == "gcp" && matches!(r.outcome, Outcome::Ok(_)))
+    );
+}
+
+#[test]
+fn registry_alias_cannot_change_identity_during_a_session() {
+    for broker in [false, true] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_magicmtn-provider-google"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = child.stdin.take().unwrap();
+        let first = if broker {
+            json!({"id":1,"protocol_version":4,"provider":"gcp","credential":{},"verify_account":false})
+        } else {
+            json!({"id":1,"protocol_version":1,"provider":"gcp","operation":{"name":"describe"}})
+        };
+        writeln!(input, "{first}").unwrap();
+        writeln!(input, "{}", json!({"id":2,"protocol_version":if broker {4} else {1},"provider":"google","operation":{"name":"shutdown"}})).unwrap();
+        drop(input);
+        let output = child.wait_with_output().unwrap();
+        assert!(!output.status.success());
+        let responses: Vec<Response> = String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(responses.len(), 1);
+        assert_eq!(responses[0].provider, "gcp");
     }
 }

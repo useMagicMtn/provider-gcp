@@ -21,6 +21,7 @@ pub async fn run() -> Result<()> {
     let mut output = std::io::stdout().lock();
     let limit = rpc::MessageLimit::from_env()?;
     let mut protocol = None;
+    let mut identity: Option<String> = None;
     let mut broker_started = false;
     let mut backend = GoogleProvider::from_env();
     while let Some(bytes) = limit.read_frame(&mut input)? {
@@ -30,11 +31,12 @@ pub async fn run() -> Result<()> {
             drop(bytes);
             if !is_credential_protocol(startup.protocol_version)
                 || startup.id != 1
-                || startup.provider != "google"
+                || !matches!(startup.provider.as_str(), "gcp" | "google")
                 || (startup.verify_account && startup.credential.is_none())
             {
                 bail!("invalid provider startup frame");
             }
+            identity = Some(startup.provider.clone());
             let discovery = startup.credential.is_none();
             let result = match startup.credential {
                 None => Ok(Value::Description(manifest(startup.protocol_version))),
@@ -56,7 +58,7 @@ pub async fn run() -> Result<()> {
                 &Response {
                     id: startup.id,
                     protocol_version: startup.protocol_version,
-                    provider: "google".into(),
+                    provider: startup.provider,
                     outcome: outcome(result, startup.protocol_version, true),
                 },
             )?;
@@ -72,7 +74,10 @@ pub async fn run() -> Result<()> {
         drop(bytes);
         let selected = *protocol.get_or_insert(request.protocol_version);
         if request.protocol_version != selected
-            || request.provider != "google"
+            || !matches!(request.provider.as_str(), "gcp" | "google")
+            || identity
+                .as_ref()
+                .is_some_and(|name| name != &request.provider)
             || !matches!(
                 selected,
                 PROTOCOL_VERSION
@@ -83,6 +88,7 @@ pub async fn run() -> Result<()> {
         {
             bail!("provider protocol or identity mismatch");
         }
+        identity.get_or_insert_with(|| request.provider.clone());
         // Credential-aware workloads must follow a credential startup frame.
         if is_credential_protocol(selected) && !broker_started {
             bail!("provider startup required");
@@ -152,7 +158,7 @@ pub async fn run() -> Result<()> {
             &Response {
                 id: request.id,
                 protocol_version: selected,
-                provider: "google".into(),
+                provider: request.provider,
                 outcome: outcome(result, selected, supported),
             },
         )?;

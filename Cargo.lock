@@ -1226,7 +1226,7 @@ dependencies = [
 
 [[package]]
 name = "magicmtn-provider-google"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "anyhow",
  "axum",

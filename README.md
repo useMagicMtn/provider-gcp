@@ -11,10 +11,10 @@ Use Google Cloud for chat, function tools, and isolated GKE microVM sandboxes in
 
 ## Install
 
-With MagicMtn CLI 1.5.0 or later, install the provider from the [MagicMtn Registry](https://magicmtn.ai/registry/google) on your MagicMtn host. Use `magic update` to upgrade an existing CLI installation.
+With MagicMtn CLI 1.5.0 or later, install the provider from the [MagicMtn Registry](https://magicmtn.ai/registry/gcp) on your MagicMtn host. Use `magic update` to upgrade an existing CLI installation.
 
 ```sh
-magic provider install google
+magic provider install gcp
 ```
 
 ## Configure
@@ -22,8 +22,8 @@ magic provider install google
 Start your standalone MagicMtn server with `magic server start`. In another terminal, configure a Google Cloud project using the host's workload identity:
 
 ```sh
-magic provider configure google --option project=your-project-id
-magic provider verify google
+magic provider configure gcp --option project=your-project-id
+magic provider verify gcp
 ```
 
 The inference location defaults to `global`. Set a different location with `--option location=us-central1`.
@@ -31,7 +31,7 @@ The inference location defaults to `global`. Set a different location with `--op
 To use a Google credential JSON file, configure it through the credential broker:
 
 ```sh
-magic provider configure google \
+magic provider configure gcp \
   --secret-file ./google-credentials.json \
   --option project=your-project-id
 ```
@@ -41,7 +41,7 @@ MagicMtn saves the credentials and supplies them to the provider. Tokens refresh
 For an existing GKE microVM cluster, add its settings:
 
 ```sh
-magic provider configure google \
+magic provider configure gcp \
   --option project=your-project-id \
   --option gke_location=us-central1 \
   --option gke_cluster=your-cluster
@@ -51,7 +51,7 @@ See [USAGE.md](USAGE.md) for local ADC login, permissions, and GKE prerequisites
 
 ## Use
 
-Select provider `google` and a publisher-qualified model name such as `google/YOUR_MODEL_ID` for chat and function tools. For sandboxes, use an existing GKE microVM cluster and an immutable container image.
+Select provider `gcp` and a publisher-qualified model name such as `google/YOUR_MODEL_ID` for chat and function tools. For sandboxes, use an existing GKE microVM cluster and an immutable container image.
 
 ## Computer offerings
 
@@ -69,8 +69,8 @@ MagicMtn selects within its 100 GiB disk ceiling. The selected CPU, RAM, and eph
 With the standalone server running and the GKE settings configured, prepare Canonical and create a computer:
 
 ```sh
-magic images prepare canonical --provider google
-sandbox_id=$(magic computer new --provider google --image canonical --vcpu 2 --ram 4 --disk 20)
+magic images prepare canonical --provider gcp
+sandbox_id=$(magic computer new --provider gcp --image canonical --vcpu 2 --ram 4 --disk 20)
 magic computer exec "$sandbox_id" -- /bin/echo hello
 magic computer terminate "$sandbox_id" --yes
 ```

@@ -233,7 +233,7 @@ fn chat_body(request: &InferenceRequest) -> Result<Value> {
             .model
             .provider
             .as_deref()
-            .is_none_or(|p| p == "google"),
+            .is_none_or(|p| matches!(p, "gcp" | "google")),
         "incorrect inference provider"
     );
     ensure_request!(

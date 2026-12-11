@@ -6,7 +6,7 @@ python3 - <<'PACKAGE'
 import gzip, hashlib, io, json, platform, tarfile, tomllib
 from pathlib import Path
 crate=tomllib.loads(Path('Cargo.toml').read_text())['package']
-name=crate['name'].removeprefix('magicmtn-provider-')
+name=crate['metadata']['magicmtn']['registry-name']
 exe=Path('target/release')/crate['name']
 os={'Darwin':'macos','Linux':'linux','Windows':'windows'}[platform.system()]
 arch={'arm64':'aarch64','aarch64':'aarch64','x86_64':'x86_64','AMD64':'x86_64'}[platform.machine()]

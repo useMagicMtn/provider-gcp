@@ -552,3 +552,11 @@ async fn catalog_rejects_incomplete_duplicate_and_invalid_snapshots() {
     assert_eq!(credentials.load(Ordering::SeqCst), 1);
     task.abort();
 }
+
+#[test]
+fn gcp_and_legacy_google_route_to_the_same_publisher_model() {
+    let legacy = request();
+    let mut renamed = request();
+    renamed.model.provider = Some("gcp".into());
+    assert_eq!(chat_body(&legacy).unwrap(), chat_body(&renamed).unwrap());
+}

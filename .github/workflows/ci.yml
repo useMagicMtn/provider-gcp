@@ -52,6 +52,6 @@ jobs:
       - run: cargo test --locked --test protocol packaged_archive_installs_and_discovers_without_credentials -- --ignored
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: google-${{ matrix.os }}
+          name: gcp-${{ matrix.os }}
           path: provider/dist/*.tar.gz
           if-no-files-found: error

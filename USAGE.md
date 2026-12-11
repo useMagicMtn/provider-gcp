@@ -11,8 +11,8 @@ Enable the Vertex AI API (`aiplatform.googleapis.com`) in a billing-enabled proj
 Configure the project through MagicMtn:
 
 ```sh
-magic provider configure google --option project=your-project-id --option location=global
-magic provider verify google
+magic provider configure gcp --option project=your-project-id --option location=global
+magic provider verify gcp
 ```
 
 Setup checks project access through the Resource Manager API and records its immutable project number. Grant the principal `resourcemanager.projects.get` as well as the inference permissions it needs. Verification checks the saved project and any configured GKE cluster without creating resources.
@@ -23,7 +23,7 @@ On a Google Cloud host, use the attached workload identity. For local developmen
 
 ```sh
 gcloud auth application-default login
-magic provider configure google \
+magic provider configure gcp \
   --option project=your-project-id \
   --option adc_file="$HOME/.config/gcloud/application_default_credentials.json"
 ```
@@ -33,7 +33,7 @@ The `adc_file` option also accepts an existing workload identity federation conf
 To store Google user or service-account credentials in the broker, pass the credential JSON file directly:
 
 ```sh
-magic provider configure google --secret-file ./google-credentials.json --option project=your-project-id
+magic provider configure gcp --secret-file ./google-credentials.json --option project=your-project-id
 ```
 
 For credential documents containing nested objects, a broker bundle can contain a `GOOGLE_CREDENTIALS_JSON` string holding the complete JSON document. Use `adc_file` for an existing federation configuration when you want to retain its host-managed source.
@@ -56,12 +56,12 @@ Project and location accept lowercase ASCII letters, digits, and internal hyphen
 
 ## Inference contract
 
-A model configuration uses provider `google`, a publisher-qualified model name such as `google/YOUR_MODEL_ID`, and a null `version`:
+A model configuration uses provider `gcp`, a publisher-qualified model name such as `google/YOUR_MODEL_ID`, and a null `version`:
 
 ```json
 {
   "model": "google/YOUR_MODEL_ID",
-  "provider": "google",
+  "provider": "gcp",
   "version": null,
   "parameters": {"temperature": 0, "max_tokens": 1024}
 }
@@ -79,7 +79,7 @@ Use a MagicMtn SDK host with diagnostic broker protocol v4 support to receive ty
 
 Authentication failures identify ADC loading or refresh problems. HTTP failures distinguish invalid requests, authentication, permissions, missing models, capacity or quota exhaustion, service failures, timeouts, and rejected redirects. For Google's status meanings, see [API errors](https://docs.cloud.google.com/gemini-enterprise-agent-platform/reference/models/api-errors).
 
-Requests have a 300-second timeout, redirects are disabled, and inference is never automatically replayed. Failures are marked non-retryable to avoid replaying work with an uncertain outcome; inspect the recovery action and completion state before submitting again. Successful response bodies use the SDK host's configured message budget. Set `[defaults.transport]` or `[provider.google.transport]` with `max_message_bytes` in the server's `magicmtn.toml`, then restart the server. The shared default is 64 MiB; model context windows remain separate token limits. Upstream error bodies, credential errors, tokens, prompts, and endpoint URLs are not forwarded in diagnostics.
+Requests have a 300-second timeout, redirects are disabled, and inference is never automatically replayed. Failures are marked non-retryable to avoid replaying work with an uncertain outcome; inspect the recovery action and completion state before submitting again. Successful response bodies use the SDK host's configured message budget. Set `[defaults.transport]` or `[provider.gcp.transport]` with `max_message_bytes` in the server's `magicmtn.toml`, then restart the server. The shared default is 64 MiB; model context windows remain separate token limits. Upstream error bodies, credential errors, tokens, prompts, and endpoint URLs are not forwarded in diagnostics.
 
 ## GKE microVM sandboxes
 
@@ -104,7 +104,7 @@ Use an administrator's Kubernetes context to install the [RBAC example](examples
 ```sh
 kubectl apply -f examples/gke-rbac.json
 kubectl apply -f examples/gke-network-policy.json
-magic provider configure google \
+magic provider configure gcp \
   --option project=your-project-id \
   --option gke_location=us-central1 \
   --option gke_cluster=your-cluster \
