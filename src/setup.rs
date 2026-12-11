@@ -20,7 +20,7 @@ fn invalid() -> anyhow::Error {
         magicmtn_sdk::plugin::ErrorCode::InvalidRequest,
         "configuration_invalid",
         "Invalid Google provider configuration",
-        "Configure project, location, and optional GKE settings with magic provider configure google. Supply a supported Google credential JSON file or use workload identity.",
+        "Configure project, location, and optional GKE settings with magic provider configure gcp. Supply a supported Google credential JSON file or use workload identity.",
     )
 }
 
@@ -217,6 +217,16 @@ impl GoogleProvider {
 
     /// An empty bundle selects ADC; supplied credential data never falls back to ADC.
     pub fn from_credential(values: CredentialValues) -> Result<Self> {
+        Self::from_credential_for_provider(values, "google")
+    }
+
+    /// Load broker configuration scoped to the Registry or legacy RPC identity.
+    pub fn from_credential_for_provider(values: CredentialValues, provider: &str) -> Result<Self> {
+        let prefix = match provider {
+            "gcp" => "MAGICMTN_GCP_",
+            "google" => PREFIX,
+            _ => return Err(invalid()),
+        };
         Self::credential_spec().check_values(&values)?;
         let credential = if values.0.is_empty() {
             None
@@ -243,7 +253,7 @@ impl GoogleProvider {
             "ADC_FILE",
             "PROJECT_NUMBER",
         ] {
-            match std::env::var(format!("{PREFIX}{key}")) {
+            match std::env::var(format!("{prefix}{key}")) {
                 Ok(value) => {
                     broker.settings.insert(key.into(), value);
                 }

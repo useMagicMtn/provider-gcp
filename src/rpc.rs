@@ -40,17 +40,19 @@ pub async fn run() -> Result<()> {
             let discovery = startup.credential.is_none();
             let result = match startup.credential {
                 None => Ok(Value::Description(manifest(startup.protocol_version))),
-                Some(values) => match GoogleProvider::from_credential(values) {
-                    Ok(provider) => {
-                        backend = provider;
-                        if startup.verify_account {
-                            backend.verify().await.map(Value::VerifiedAccount)
-                        } else {
-                            Ok(Value::Description(manifest(startup.protocol_version)))
+                Some(values) => {
+                    match GoogleProvider::from_credential_for_provider(values, &startup.provider) {
+                        Ok(provider) => {
+                            backend = provider;
+                            if startup.verify_account {
+                                backend.verify().await.map(Value::VerifiedAccount)
+                            } else {
+                                Ok(Value::Description(manifest(startup.protocol_version)))
+                            }
                         }
+                        Err(error) => Err(error),
                     }
-                    Err(error) => Err(error),
-                },
+                }
             };
             let failed = result.is_err();
             limit.write_frame(
@@ -99,10 +101,20 @@ pub async fn run() -> Result<()> {
             Operation::Describe => Ok(Value::Description(manifest(selected))),
             Operation::Shutdown => Ok(Value::Done),
             _ if !supported => Err(anyhow::anyhow!("unsupported operation")),
-            Operation::ProviderConfigure { options } => backend
-                .configure(&options)
-                .await
-                .map(Value::ConfiguredConnection),
+            Operation::ProviderConfigure { options } => {
+                backend.configure(&options).await.map(|mut connection| {
+                    if request.provider == "gcp" {
+                        connection.configuration = connection
+                            .configuration
+                            .into_iter()
+                            .map(|(key, value)| {
+                                (key.replacen("MAGICMTN_GOOGLE_", "MAGICMTN_GCP_", 1), value)
+                            })
+                            .collect();
+                    }
+                    Value::ConfiguredConnection(connection)
+                })
+            }
             Operation::InferenceModelsList => {
                 backend.list_models().await.map(Value::InferenceModels)
             }

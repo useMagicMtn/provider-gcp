@@ -347,40 +347,45 @@ async fn sdk_host_starts_broker_with_saved_routing_and_optional_credentials() {
     use sha2::{Digest, Sha256};
     use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
 
-    let executable = PathBuf::from(env!("CARGO_BIN_EXE_magicmtn-provider-google"));
-    let responses = broker(Value::Null, vec![]);
-    let Outcome::Ok(magicmtn_sdk::plugin::Value::Description(manifest)) = &responses[0].outcome
-    else {
-        panic!("manifest")
-    };
-    let installed = Installed {
-        package: Package {
-            name: "google".into(),
-            version: env!("CARGO_PKG_VERSION").into(),
-            protocol_version: 4,
-            os: std::env::consts::OS.into(),
-            arch: std::env::consts::ARCH.into(),
-            sha256: Sha256::digest(std::fs::read(&executable).unwrap())
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect(),
-            runtime: None,
-        },
-        manifest: manifest.clone(),
-        active: true,
-    };
-    let pin = installed.pin();
-    let registry = Registry::from_releases(vec![Release {
-        installed,
-        executable: Some(executable),
-        configuration_keys: vec!["MAGICMTN_GOOGLE_PROJECT".into()],
-        runtime_environment: BTreeMap::new(),
-    }])
-    .unwrap();
-    let environment = ProcessEnvironment {
-        values: [("MAGICMTN_GOOGLE_PROJECT".into(), "test-project".into())].into(),
-    };
-    for (index, values) in [
+    for name in ["gcp", "google"] {
+        let executable = PathBuf::from(env!("CARGO_BIN_EXE_magicmtn-provider-google"));
+        let responses = broker_named(name, Value::Null, vec![]);
+        let Outcome::Ok(magicmtn_sdk::plugin::Value::Description(manifest)) = &responses[0].outcome
+        else {
+            panic!("manifest")
+        };
+        let installed = Installed {
+            package: Package {
+                name: name.into(),
+                version: env!("CARGO_PKG_VERSION").into(),
+                protocol_version: 4,
+                os: std::env::consts::OS.into(),
+                arch: std::env::consts::ARCH.into(),
+                sha256: Sha256::digest(std::fs::read(&executable).unwrap())
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect(),
+                runtime: None,
+            },
+            manifest: manifest.clone(),
+            active: true,
+        };
+        let pin = installed.pin();
+        let registry = Registry::from_releases(vec![Release {
+            installed,
+            executable: Some(executable),
+            configuration_keys: vec![format!("MAGICMTN_{}_PROJECT", name.to_uppercase())],
+            runtime_environment: BTreeMap::new(),
+        }])
+        .unwrap();
+        let environment = ProcessEnvironment {
+            values: [(
+                format!("MAGICMTN_{}_PROJECT", name.to_uppercase()),
+                "test-project".into(),
+            )]
+            .into(),
+        };
+        for (index, values) in [
         CredentialValues(BTreeMap::new()),
         CredentialValues([("GOOGLE_CREDENTIALS_JSON".into(), json!({"type":"authorized_user","client_id":"fixture","client_secret":"fixture-secret","refresh_token":"fixture-secret"}).to_string())].into()),
     ].into_iter().enumerate() {
@@ -389,7 +394,7 @@ async fn sdk_host_starts_broker_with_saved_routing_and_optional_credentials() {
         let key = CredentialRef {
             organization: "test-org".into(),
             connection: format!("connection-{index}"),
-            provider: "google".into(),
+            provider: name.into(),
             reference: format!("credential-{index}"),
         };
         let update = registry.begin_credential_update(key.clone()).unwrap();
@@ -405,7 +410,8 @@ async fn sdk_host_starts_broker_with_saved_routing_and_optional_credentials() {
         assert!(matches!(client.call(Operation::Describe, Duration::from_secs(5)).await.unwrap(), magicmtn_sdk::plugin::Value::Description(_)));
         client.shutdown().await;
     }
-    registry.shutdown().await;
+        registry.shutdown().await;
+    }
 }
 
 #[test]
