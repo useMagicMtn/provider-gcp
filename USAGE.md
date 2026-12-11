@@ -2,7 +2,7 @@
 
 Run managed text chat and function tools from a standalone MagicMtn installation or SDK host. Configure Google credentials through MagicMtn's credential broker or use host workload identity.
 
-Registry packages support Apple Silicon macOS and x86-64 or ARM64 Linux with glibc 2.39 or later. Use MagicMtn CLI 1.5.0 or later.
+Registry packages support Apple Silicon macOS and x86-64 or ARM64 Linux with glibc 2.39 or later. Linux hosts need the distribution's `ca-certificates` package for Google authentication. Use MagicMtn CLI 1.5.0 or later.
 
 ## Google Cloud configuration
 
