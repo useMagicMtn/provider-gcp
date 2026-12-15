@@ -5,6 +5,11 @@
   </picture>
 </p>
 
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/useMagicMtn/provider-gcp" alt="Apache 2.0 license"></a>
+  <a href="https://app.codecov.io/gh/useMagicMtn/provider-gcp"><img src="https://codecov.io/gh/useMagicMtn/provider-gcp/branch/main/graph/badge.svg" alt="Code coverage"></a>
+</p>
+
 # Provider for Google Cloud
 
 Use Google Cloud for chat, function tools, and isolated GKE microVM sandboxes in MagicMtn.
