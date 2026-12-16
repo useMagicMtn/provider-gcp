@@ -4,7 +4,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) for development and packaging, and [USAG
 
 ## Setup and checks
 
-Copy `.cargo/config.toml.example` to the ignored `.cargo/config.toml` and adjust sibling SDK paths as needed.
+Build from the provider checkout with the published crates in `Cargo.lock`.
 
 ```sh
 cargo build --locked
@@ -41,7 +41,7 @@ Tests use loopback HTTP, fake credentials, and credential-free discovery; they a
 
 ## SDK and failures
 
-Pin the SDK and provider framework together using `SDK_REVISION`. Keep Cargo package metadata and the native archive protocol in sync. Preserve the `Cargo.toml`, `Cargo.lock`, and `src/` source-build layout.
+Update the SDK and provider framework together in `Cargo.toml` and `Cargo.lock`. Keep Cargo package metadata and the native archive protocol in sync. Preserve the `Cargo.toml`, `Cargo.lock`, and `src/` source-build layout.
 
 Return validated SDK `ProviderFailure` values with provider-owned reasons and recovery actions. Never forward arbitrary upstream text, URLs, credential paths, prompts or tokens. Bound request IDs and retry delays. Keep inference replay disabled and report live validation separately from mock tests. GKE uses only existing infrastructure and the microvm RuntimeClass. Keep UID preconditions, scoped references, network policy checks, token-free sandbox configuration, literal argv, output bounds and process-group cleanup. Do not replay mutations or exec after uncertain outcomes.
 

@@ -16,31 +16,18 @@ jobs:
     defaults:
       run:
         shell: bash
-        working-directory: provider
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          path: provider
           persist-credentials: false
-      - name: Read SDK revision
-        id: sdk
-        run: echo "revision=$(cat SDK_REVISION)" >> "$GITHUB_OUTPUT"
       - name: Check release tag
         if: startsWith(github.ref, 'refs/tags/')
         run: |
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
           test "$GITHUB_REF_NAME" = "v$version"
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          repository: useMagicMtn/provider-sdk
-          ref: ${{ steps.sdk.outputs.revision }}
-          path: provider-sdk
-          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - name: Configure sibling SDK
-        run: cp .cargo/config.toml.example .cargo/config.toml
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
@@ -53,7 +40,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: gcp-${{ matrix.os }}
-          path: provider/dist/*.tar.gz
+          path: dist/*.tar.gz
           if-no-files-found: error
   coverage:
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
@@ -61,20 +48,9 @@ jobs:
     defaults:
       run:
         shell: bash
-        working-directory: provider
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          path: provider
-          persist-credentials: false
-      - name: Read SDK revision
-        id: sdk
-        run: echo "revision=$(cat SDK_REVISION)" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          repository: useMagicMtn/provider-sdk
-          ref: ${{ steps.sdk.outputs.revision }}
-          path: provider-sdk
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -82,7 +58,6 @@ jobs:
       - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-llvm-cov@0.9.2
-      - run: cp .cargo/config.toml.example .cargo/config.toml
       - name: Collect Rust coverage
         run: |
           cargo llvm-cov --locked --no-report
@@ -94,7 +69,6 @@ jobs:
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
-          working-directory: provider
           files: target/coverage.lcov
           disable_search: true
           fail_ci_if_error: true

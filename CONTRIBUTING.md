@@ -1,26 +1,17 @@
 # Contributing
 
-Build with a current stable Rust toolchain and Python 3.11 or later. Use the public [MagicMtn SDK source](https://github.com/useMagicMtn/provider-sdk) at the revision in [SDK_REVISION](SDK_REVISION). For a new sibling checkout, run these commands from this repository:
+Build with a current stable Rust toolchain and Python 3.11 or later. Cargo downloads [magicmtn-sdk](https://crates.io/crates/magicmtn-sdk) and [magicmtn-provider-framework](https://crates.io/crates/magicmtn-provider-framework) from crates.io at the versions in `Cargo.lock`. Build from the provider directory.
 
 ```sh
-jj git clone https://github.com/useMagicMtn/provider-sdk ../provider-sdk
-jj -R ../provider-sdk edit "$(cat SDK_REVISION)"
-```
-
-Configure Cargo and build:
-
-```sh
-cp .cargo/config.toml.example .cargo/config.toml
 cargo build --locked
 ```
-
-Adjust the ignored Cargo config for your checkout layout. Keep the SDK and provider-framework patches on the same revision. Update the revision and lockfile together when adopting SDK changes.
 
 ## Verification
 
 ```sh
 cargo fmt --check
 cargo test --locked
+cargo test --locked --features inference-only
 cargo test --locked --lib --no-default-features
 cargo clippy --locked --all-targets -- -D warnings
 cargo check --locked --lib --no-default-features
