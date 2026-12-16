@@ -432,7 +432,11 @@ async fn invalid_exec_is_rejected_before_credentials_or_cluster_discovery() {
     assert_eq!(
         reason(
             provider
-                .create_with_ttl(&format!("image:{}|{SESSION}", image()), 0)
+                .create_with_ttl(
+                    &format!("image:{}|{SESSION}", image()),
+                    0,
+                    &magicmtn_sdk::computer::EgressPolicy::Unrestricted
+                )
                 .await
                 .unwrap_err()
         ),
@@ -585,7 +589,12 @@ async fn unsupported_computer_allocations_fail_before_credentials() {
         },
     ] {
         let error = provider
-            .create_computer(&format!("image:{}|{SESSION}", image()), 60, &allocation)
+            .create_computer(
+                &format!("image:{}|{SESSION}", image()),
+                60,
+                &allocation,
+                &magicmtn_sdk::computer::EgressPolicy::Unrestricted,
+            )
             .await
             .unwrap_err();
         assert_eq!(reason(error), "sandbox_allocation_invalid");

@@ -43,6 +43,7 @@ pub fn capabilities() -> Capabilities {
     capabilities.inference_model_discovery = true;
     if !cfg!(feature = "inference-only") {
         capabilities.computer_offerings = computer_offerings();
+        capabilities.egress = true;
         capabilities.sandbox_operations = vec![
             SandboxOperation::PrepareImage,
             SandboxOperation::Create,
@@ -107,10 +108,24 @@ impl SandboxBackend for GoogleProvider {
             })
         })
     }
-    fn create<'a>(&'a self, template: &'a str) -> BoxFuture<'a, ProviderSandbox> {
-        self.create_with_ttl(template, MAX_TTL)
+    fn create<'a>(
+        &'a self,
+        template: &'a str,
+        egress: &'a magicmtn_sdk::computer::EgressPolicy,
+    ) -> BoxFuture<'a, ProviderSandbox> {
+        self.create_with_ttl(template, MAX_TTL, egress)
     }
-    fn create_with_ttl<'a>(&'a self, value: &'a str, ttl: u32) -> BoxFuture<'a, ProviderSandbox> {
+    fn create_with_ttl<'a>(
+        &'a self,
+        value: &'a str,
+        ttl: u32,
+        egress: &'a magicmtn_sdk::computer::EgressPolicy,
+    ) -> BoxFuture<'a, ProviderSandbox> {
+        if !matches!(egress, magicmtn_sdk::computer::EgressPolicy::Unrestricted) {
+            return Box::pin(async {
+                anyhow::bail!("this provider cannot enforce restricted egress")
+            });
+        }
         Box::pin(async move {
             let (image, session) = template(value)?;
             require(
@@ -129,7 +144,13 @@ impl SandboxBackend for GoogleProvider {
         value: &'a str,
         ttl: u32,
         allocation: &'a magicmtn_sdk::computer::ComputerAllocation,
+        egress: &'a magicmtn_sdk::computer::EgressPolicy,
     ) -> BoxFuture<'a, ProviderSandbox> {
+        if !matches!(egress, magicmtn_sdk::computer::EgressPolicy::Unrestricted) {
+            return Box::pin(async {
+                anyhow::bail!("this provider cannot enforce restricted egress")
+            });
+        }
         Box::pin(async move {
             offering(allocation)?;
             let (image, session) = template(value)?;

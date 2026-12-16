@@ -124,19 +124,21 @@ pub async fn run() -> Result<()> {
                 .await
                 .map(Value::PreparedImage),
             Operation::ComputerCreate {
+                egress,
                 template,
                 ttl_seconds,
                 allocation,
             } => backend
-                .create_computer(&template, ttl_seconds, &allocation)
+                .create_computer(&template, ttl_seconds, &allocation, &egress)
                 .await
                 .map(Value::Sandbox),
             Operation::SandboxCreate {
+                egress,
                 template,
                 ttl_seconds,
             } => match ttl_seconds {
-                Some(ttl) => backend.create_with_ttl(&template, ttl).await,
-                None => backend.create(&template).await,
+                Some(ttl) => backend.create_with_ttl(&template, ttl, &egress).await,
+                None => backend.create(&template, &egress).await,
             }
             .map(Value::Sandbox),
             Operation::SandboxStatus { sandbox } => {

@@ -1,10 +1,10 @@
 # Contributing
 
-Build with a current stable Rust toolchain and Python 3.11 or later. Use the public [MagicMtn SDK source](https://github.com/useMagicMtn/magicmtn) at the revision in [SDK_REVISION](SDK_REVISION). For a new sibling checkout, run these commands from this repository:
+Build with a current stable Rust toolchain and Python 3.11 or later. Use the public [MagicMtn SDK source](https://github.com/useMagicMtn/provider-sdk) at the revision in [SDK_REVISION](SDK_REVISION). For a new sibling checkout, run these commands from this repository:
 
 ```sh
-jj git clone https://github.com/useMagicMtn/magicmtn ../magicmtn
-jj -R ../magicmtn edit "$(cat SDK_REVISION)"
+jj git clone https://github.com/useMagicMtn/provider-sdk ../provider-sdk
+jj -R ../provider-sdk edit "$(cat SDK_REVISION)"
 ```
 
 Configure Cargo and build:

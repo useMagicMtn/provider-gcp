@@ -32,9 +32,9 @@ jobs:
           test "$GITHUB_REF_NAME" = "v$version"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          repository: useMagicMtn/magicmtn
+          repository: useMagicMtn/provider-sdk
           ref: ${{ steps.sdk.outputs.revision }}
-          path: magicmtn
+          path: provider-sdk
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -72,9 +72,9 @@ jobs:
         run: echo "revision=$(cat SDK_REVISION)" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          repository: useMagicMtn/magicmtn
+          repository: useMagicMtn/provider-sdk
           ref: ${{ steps.sdk.outputs.revision }}
-          path: magicmtn
+          path: provider-sdk
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:

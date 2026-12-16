@@ -65,7 +65,7 @@ fn persistent_discovery_failures_and_shutdown_support_legacy_and_diagnostic_prot
             version,
             vec![
                 json!({"name":"describe"}),
-                json!({"name":"sandbox_create","arguments":{"template":"test"}}),
+                json!({"name":"sandbox_create","arguments":{"egress":"unrestricted","template":"test"}}),
                 inference,
                 invalid,
                 json!({"name":"describe"}),
@@ -107,6 +107,7 @@ fn persistent_discovery_failures_and_shutdown_support_legacy_and_diagnostic_prot
             if !cfg!(feature = "inference-only") {
                 assert!(manifest.capabilities.supports(
                     &magicmtn_sdk::plugin::Operation::ComputerCreate {
+                        egress: magicmtn_sdk::computer::EgressPolicy::Unrestricted,
                         template: "image:test".into(),
                         ttl_seconds: 60,
                         allocation: magicmtn_sdk::computer::ComputerAllocation {
@@ -172,7 +173,7 @@ fn valid_sandbox_request_reaches_gke_configuration_without_affecting_discovery()
         let responses = rpc(
             version,
             vec![
-                json!({"name":"sandbox_create","arguments":{"template":format!("image:registry.example/canonical@sha256:{}|55555555-5555-4555-8555-555555555555","a".repeat(64)),"ttl_seconds":60}}),
+                json!({"name":"sandbox_create","arguments":{"egress":"unrestricted","template":format!("image:registry.example/canonical@sha256:{}|55555555-5555-4555-8555-555555555555","a".repeat(64)),"ttl_seconds":60}}),
                 json!({"name":"describe"}),
                 json!({"name":"shutdown"}),
             ],
@@ -417,7 +418,7 @@ async fn sdk_host_starts_broker_with_saved_routing_and_optional_credentials() {
 #[test]
 fn computer_create_dispatches_and_invalid_allocations_are_rejected() {
     let create = |disk| {
-        json!({"name":"computer_create","arguments":{
+        json!({"name":"computer_create","arguments":{"egress":"unrestricted",
         "template":format!("image:registry.example/canonical@sha256:{}|55555555-5555-4555-8555-555555555555","a".repeat(64)),
         "ttl_seconds":60,"allocation":{"offering_id":"linux-1cpu-1gib","disk_gib":disk}}})
     };
