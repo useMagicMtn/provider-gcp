@@ -33,7 +33,7 @@ def kill_group(process):
             raise
 
 
-def execute(request, cwd="/workspace"):
+def execute(request, cwd="/computer"):
     validate(request)
     start = time.monotonic()
     deadline = start + request["timeout_ms"] / 1000
