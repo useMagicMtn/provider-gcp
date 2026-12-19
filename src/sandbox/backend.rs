@@ -98,7 +98,7 @@ impl SandboxBackend for GoogleProvider {
         images: &'a BTreeMap<String, Image>,
     ) -> BoxFuture<'a, PreparedImage> {
         Box::pin(async move {
-            let image=images.get("linux/amd64").filter(|i|digest_image(&i.reference())).ok_or_else(||failure("sandbox_image_invalid","Provide an immutable linux/amd64 OCI image with Python 3 and a writable /workspace for UID 1000"))?;
+            let image=images.get("linux/amd64").filter(|i|digest_image(&i.reference())).ok_or_else(||failure("sandbox_image_invalid","Provide an immutable linux/amd64 OCI image with Python 3 and a writable /computer for UID 10001"))?;
             self.gke().await?;
             Ok(PreparedImage {
                 image: image.clone(),

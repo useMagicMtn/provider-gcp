@@ -887,7 +887,7 @@ fn job_spec(
             "dnsPolicy":"None","dnsConfig":{"nameservers":["169.254.169.254"],"options":[{"name":"ndots","value":"1"}]},"automountServiceAccountToken":false,"enableServiceLinks":false,"terminationGracePeriodSeconds":5,
             "nodeSelector":{"sandbox.gke.io/runtime":RUNTIME,"kubernetes.io/arch":"amd64"},
             "securityContext":{"runAsNonRoot":true,"runAsUser":10001,"runAsGroup":10001},
-            "containers":[{"name":"sandbox","image":image,"imagePullPolicy":"IfNotPresent","workingDir":"/workspace",
+            "containers":[{"name":"sandbox","image":image,"imagePullPolicy":"IfNotPresent","workingDir":"/computer",
                 "command":["python3","-c",include_str!("idle.py")],
                 "resources":resources,
                 "securityContext":{"capabilities":{"drop":["ALL"]}}}]}}}}),
@@ -1024,7 +1024,7 @@ impl Gke {
                             require(
                                 status["status"] == "Success",
                                 "sandbox_exec_agent_failed",
-                                "Sandbox Python execution helper failed; verify Python 3, /workspace permissions and command availability",
+                                "Sandbox Python execution helper failed; verify Python 3, /computer permissions and command availability",
                             )?;
                             success = true;
                             break;
